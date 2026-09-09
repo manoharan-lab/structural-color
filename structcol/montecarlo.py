@@ -36,7 +36,6 @@ import structcol as sc
 from pymie import mie
 from . import refraction
 from . import normalize
-from . import select_events
 import numpy as np
 from numpy.random import random as random
 import xarray as xr
@@ -833,6 +832,62 @@ class Simulation:
                   * np.exp(-(mu_abs * step.cumsum("event"))))
         self.traj["weight"].loc[dict(event=slice(1, None))] = weight
 
+    def _initial_basis(self):
+        """
+        Rotation matrices taking the lab (x, y, z) basis into the local
+        (parallel, perpendicular, propagation) basis of each trajectory's
+        initial direction.
+
+        The third column of each matrix is the initial direction of
+        propagation, so that the basis is consistent with the ones built up in
+        `scatter()`. The first two columns are the transverse basis in which
+        the incident field components are expressed; they come from the minimal
+        rotation taking zhat to the initial direction, which is a rotation
+        about the normal to the plane of incidence. That is the correct
+        geometric part of refraction at the entrance surface: it leaves the
+        component perpendicular to the plane of incidence alone and rotates the
+        component lying in that plane.
+
+        At normal incidence this is the identity, which is what the code
+        assumed before. It matters when the initial direction is tilted, either
+        because the light is incident at an angle or because there is coarse
+        surface roughness; without it the field is not perpendicular to the
+        direction of propagation.
+
+        Note that this does not include the Fresnel transmission amplitudes,
+        which differ for the two components and so rotate the polarization
+        slightly on top of this. That correction is second order in the angle
+        of incidence and is not currently modeled.
+
+        Returns
+        -------
+        M0 : `np.ndarray` (shape=(..., 3, 3, ntraj))
+            Rotation matrices, indexed as [..., row, column, trajectory]
+
+        """
+        k0 = (self.traj["direction"].isel(event=0)
+              .transpose(..., "component", "trajectory").to_numpy())
+        kx, ky, kz = k0[..., 0, :], k0[..., 1, :], k0[..., 2, :]
+
+        # sine of the polar angle of the initial direction, and the unit vector
+        # along its transverse projection
+        sintheta0 = np.sqrt(kx**2 + ky**2)
+        # avoid dividing by zero when the direction is along z. There the
+        # rotation is about any transverse axis, so we pick x arbitrarily
+        safe = np.where(sintheta0 == 0, 1., sintheta0)
+        ux = np.where(sintheta0 == 0, 1., kx/safe)
+        uy = np.where(sintheta0 == 0, 0., ky/safe)
+
+        # this is R_z(phi0).R_y(theta0).R_z(-phi0), the rotation about
+        # zhat x k0 that takes zhat to k0. Its third column is k0 by
+        # construction.
+        M0 = np.array(
+            [[kz*ux**2 + uy**2, (kz - 1)*ux*uy, kx],
+             [(kz - 1)*ux*uy, kz*uy**2 + ux**2, ky],
+             [-sintheta0*ux, -sintheta0*uy, kz]])
+        # move the row and column axes to just before the trajectory axis
+        return np.moveaxis(M0, (0, 1), (-3, -2))
+
     def scatter(self, angles, effective_azimuth=None):
         """
         Calculates the directions of propagation after scattering (for either
@@ -878,9 +933,8 @@ class Simulation:
         # notes
 
         # this is the product of the rotation matrices R_z(phi).R_y(theta)
-        # (or R_z(alpha).R_y(theta) if an azimuth was passed in). When fields
-        # are tracked, calc_fields() must build this same matrix, or the field
-        # will not come out perpendicular to the direction of propagation.
+        # (or R_z(alpha).R_y(theta) if an azimuth was passed in), expressed in
+        # the local basis of the previous event.
         # shape of kn is    (3, nevents+1, ntraj)
         # shape of R is  (3, 3, nevents-1, ntraj)
         R = xr.combine_nested([[costheta*cosphi, -sinphi, sintheta*cosphi],
@@ -889,27 +943,48 @@ class Simulation:
                               concat_dim=["i", "component"])
         R = R.transpose(..., "i", "component", "event", "trajectory")
 
-        # could vectorize this loop if numpy had a cumulative dot product
+        # M is the cumulative rotation from the lab basis into the local
+        # (parallel, perpendicular, propagation) basis of each event, so that
+        # M_n = M_(n-1).R_n. Its columns are the parallel, perpendicular and
+        # propagation directions of that event, which is why the new direction
+        # is simply its third column.
+        #
+        # Composing the rotations this way, rather than applying R directly to
+        # the previous direction vector, is what makes theta and phi (or alpha)
+        # the angles relative to the previous direction and scattering plane,
+        # as the docstring above specifies. Applying R to the previous
+        # direction instead rotates about the global axes, so the angle between
+        # successive directions is not the sampled theta except for the first
+        # event.
+        M = self._initial_basis()
+
+        fields = "fields" in self.traj
+        if fields:
+            # calc_fields() needs the whole history to rotate the scattered
+            # fields from their local bases into lab coordinates. Storing it
+            # here means the field and the direction are rotated by exactly the
+            # same matrices, so the field stays perpendicular to the direction
+            # of propagation by construction rather than by two code paths
+            # happening to agree.
+            basis = np.empty(M.shape[:-1] + (self.nevents, M.shape[-1]))
+            basis[..., 0, :] = M
+
+        # could vectorize this loop if numpy had a cumulative matrix product
         # ufunc.  But np.cumprod only does element by element.
         for n in np.arange(1, self.nevents):
-            # Take the dot product of the rotation matrix for current event
-            # with the wavevector for previous event. We use numpy for
-            # performance. The overhead of xr.dot() is too costly in a loop.
-            kn.data[..., n, :] = np.einsum("...ijk, ...jk -> ...ik",
-                                           R.data[..., n-1, :],
-                                           kn.data[..., n-1, :])
-
-            # equivalent xarray code is below. This code is much slower but
-            # more explicit. Note R.sel(event=n) is equal to R[.., n-1, :]
-            # because R has nevents-1 events and kn has nevents+1.
-
-            # kn.loc[dict(event=n)] = (xr.dot(R.sel(event=n),
-            #                                 kn.sel(event=n-1),
-            #                             dim=["component"])
-            #                          .rename({"i": "component"}))
+            # Compose the rotation for the current event onto the accumulated
+            # basis. We use numpy for performance. The overhead of xr.dot() is
+            # too costly in a loop. Note R.data[..., n-1, :] is the rotation
+            # for event n because R has nevents-1 events and kn has nevents+1.
+            M = np.einsum("...ijl, ...jkl -> ...ikl", M, R.data[..., n-1, :])
+            kn.data[..., n, :] = M[..., :, 2, :]
+            if fields:
+                basis[..., n, :] = M
 
         # Update all the directions of the trajectories
         self.traj["direction"] = kn
+        if fields:
+            self.basis = basis
 
     def _polarization_angle(self, Epar, Eperp):
         """
@@ -924,6 +999,11 @@ class Simulation:
         it is invariant under multiplying (Epar, Eperp) by any common complex
         scalar (e.g. an isotropic propagation phase factor) since such a factor
         scales both Q and U by the same real, positive |scalar|**2.
+
+        Note that this keeps only the orientation of the polarization ellipse
+        and discards its ellipticity (the Stokes V parameter). That is exact
+        for linearly polarized light and approximate otherwise; see the note on
+        the approximation in `calc_local_fields()`.
 
         Parameters
         ----------
@@ -977,6 +1057,19 @@ class Simulation:
         scatter() as well for self-consistency.
         Rotating the field basis by gamma while leaving the
         direction rotated by phi alone would leave the field non-transverse.
+
+        Known approximation: the 2D phase function that phi is sampled from is
+        calculated for *linearly* polarized light, and gamma keeps only the
+        orientation of the polarization ellipse. The field arriving at a
+        scattering event is generally elliptical and not aligned with the lab x
+        axis: S1 and S2 are complex with different phases, so a single
+        scattering event already turns linear light elliptical, and the
+        polarization is rotated even before the first scattering event by
+        refraction at a slanted surface (coarse roughness, or non-normal
+        incidence) or by scattering from a surface particle (fine roughness).
+        The azimuthal distribution used here is therefore more strongly
+        modulated than the true one for elliptically polarized light, and no
+        importance weight compensates for the difference.
 
         Parameters
         ----------
@@ -1071,6 +1164,19 @@ class Simulation:
             Epar = S[2][..., p, :] * Epar_i
             Eperp = S[1][..., p, :] * Eperp_i
 
+            # Renormalize. The Mie amplitudes are small (|S| ~ 1e-2 is
+            # typical), so without this the field decays geometrically and
+            # underflows to exactly zero after roughly 230 events, which
+            # silently zeroes the fields of every long trajectory in a
+            # nevents=300 simulation.
+            # calc_fields() discards the per-event magnitude with normalize()
+            # anyway, and _polarization_angle() is scale invariant, so this
+            # changes nothing except the numerics.
+            magnitude = np.sqrt(np.abs(Epar)**2 + np.abs(Eperp)**2)
+            magnitude = np.where(magnitude == 0, 1., magnitude)
+            Epar = Epar/magnitude
+            Eperp = Eperp/magnitude
+
             # polarization angle relative to this event's local basis, which
             # is what the next event's rotation is measured from
             gamma = self._polarization_angle(Epar, Eperp)
@@ -1100,23 +1206,24 @@ class Simulation:
 
         The scattering itself is done by `calc_local_fields()`, which leaves
         the field in the local (parallel, perpendicular) basis of each event.
-        Here we rotate those local fields into global x, y, z coordinates by
-        composing each event's (alpha, theta) rotation, and add the phase shift
-        due to the distance travelled (calculated as k*distance).
+        Here we rotate those local fields into global x, y, z coordinates and
+        add the phase shift due to the distance travelled (calculated as
+        k*distance).
 
-        The rotation composed here must match the one used in `scatter()` to
-        propagate the direction vector, since the local parallel/perpendicular
-        basis is by construction orthogonal to the direction of propagation.
-        This is why `scatter()` must be passed the same alpha.
+        The rotation is not recomputed here. `scatter()` accumulates the
+        rotation from the lab basis into each event's local (parallel,
+        perpendicular, propagation) basis and stores it as `self.basis`, and we
+        reuse it. That is what keeps the field perpendicular to the direction
+        of propagation: the local basis is orthogonal to the propagation
+        direction by construction, and both are rotated by the same matrices.
 
         Parameters
         ----------
         angles : `xr.Dataset` (dims=..., event, trajectory)
             Sines and cosines of scattering (theta) and azimuthal (phi) angles
-            sampled from the phase function. Theta and phi are angles that are
-            defined with respect to the previous corresponding direction of
-            propagation. Thus, they are defined in a local spherical coordinate
-            system.
+            sampled from the phase function. Currently unused: the rotation is
+            taken from `self.basis` instead. Kept because a reimplementation of
+            the TIR correction will need the scattering angles.
         step : `xr.DataArray` (dims=..., event, trajectory)
             Step sizes of packets (sampled from scattering lengths)
         local_fields : tuple of `np.ndarray`
@@ -1125,9 +1232,13 @@ class Simulation:
             basis.
         alpha : `xr.DataArray` (dims=..., event, trajectory)
             Cumulative azimuthal rotation gamma + phi for each scattering
-            event, as returned by `calc_local_fields()`.
+            event, as returned by `calc_local_fields()`. Currently unused here:
+            `scatter()` has already applied it in building `self.basis`. Kept
+            so that the relationship between the two is explicit at the call
+            site.
         tir_indices : `xr.DataArray` (dims=..., trajectory)
-            Array of event indices for trajectories with TIR before exit
+            Array of event indices for trajectories with TIR before exit. Not
+            currently supported; must be None. See `NotImplementedError` below.
 
         Returns
         -------
@@ -1136,8 +1247,19 @@ class Simulation:
             coordinates
 
         """
-        sintheta, costheta, theta = (angles[key] for key in
-                                     ["sintheta", "costheta", "theta"])
+        if tir_indices is not None:
+            # The old implementation patched costheta/sintheta before building
+            # the rotation matrices here. Those matrices are now built once in
+            # scatter(), so this correction has to be applied there instead, to
+            # the accumulated basis. Nothing in the package or in the analysis
+            # scripts passes tir_indices, and the old code path was never
+            # tested, so we fail loudly rather than silently doing the wrong
+            # thing.
+            raise NotImplementedError(
+                "TIR correction to the fields needs to be reimplemented "
+                "against the cumulative scattering-plane basis built in "
+                "Simulation.scatter(); it is not applied by calc_fields() any "
+                "more. Call with tir_indices=None.")
 
         n_sample = self.model.index_external(self.wavelen)
         k = sc.wavevector(n_sample)
@@ -1145,55 +1267,41 @@ class Simulation:
         Epar_local, Eperp_local = local_fields
 
         En = self.traj["fields"]
+        E = En.data
+
+        # basis[..., n, :] is the rotation from the lab basis into the local
+        # (parallel, perpendicular, propagation) basis of direction event n,
+        # as accumulated by scatter(). Reusing it here guarantees that the
+        # field is rotated by exactly the same matrices as the direction of
+        # propagation, so the field comes out perpendicular to it.
+        # shape of En is     (..., 3, nevents+1, ntraj)
+        # shape of basis is  (..., 3, 3, nevents, ntraj)
+        basis = self.basis
 
         # write each event's local (par, perp, 0) field into En; it is
         # rotated into global coordinates below. The z (propagation) component
         # stays zero, which is what makes the field transverse in the global
         # frame after the rotation below.
-        En[..., 0, 2:, :] = Epar_local
-        En[..., 1, 2:, :] = Eperp_local
-
-        # Deal with tir
-        if tir_indices is not None:
-            # TODO: need to test this code (currently untested)
-            # select the tir event for each trajectory
-            theta_1 = select_events(theta, tir_indices - 2)
-            kz_tir = select_events(self.traj.direction[2], tir_indices)
-            theta_r = np.arccos(kz_tir)
-            theta_tir = 2 * (np.pi / 2 - theta_r)
-            costheta_tir = np.cos(theta_1 + theta_tir)
-            sintheta_tir = np.sin(theta_1 + theta_tir)
-            tir_ind_theta = tir_indices - 2
-            tir_ind_theta[tir_ind_theta < 0] = 0
-            costheta[tir_ind_theta, :] = costheta_tir
-            sintheta[tir_ind_theta, :] = sintheta_tir
-
-        # Rotate to global coords
-
-        # this is the product of the rotation matrices R_z(alpha).R_y(theta)
-        # calculated for each event in each trajectory. This must be the same
-        # matrix that scatter() uses to propagate the direction vector (hence
-        # alpha rather than phi), otherwise the field will not come out
-        # perpendicular to the direction of propagation.
-        # shape of En is    (..., 3, nevents+1, ntraj)
-        # shape of R is  (..., 3, 3, nevents-1, ntraj)
-        cosalpha = np.cos(alpha)
-        sinalpha = np.sin(alpha)
-        R = np.array([[costheta*cosalpha, -sinalpha, sintheta*cosalpha],
-                      [costheta*sinalpha, cosalpha, sintheta*sinalpha],
-                      [-sintheta, np.zeros(sinalpha.shape), costheta]])
-        # reshape to (..., 3, 3, events, trajectories)
-        R = np.moveaxis(R, (0, 1), (-4, -3))
         # Start with event 2 because the 0th event contains the initialized
         # values from before the field enters the sample. The 1st event
         # contains the values for the field after entering the sample, but
         # before scattering
-        for n in np.arange(2, self.nevents + 1):
-            # Einstein summation to take the dot product of each rotation
-            # matrix at each event in each trajectory with the wavevector
-            # (the n: ensures that all subsequent fields are also rotated)
-            En[..., n:, :] = np.einsum('...ijl,...jkl->...ikl',
-                                       R[..., n-2, :], En[..., n:, :])
+        E[..., 0, 2:, :] = Epar_local
+        E[..., 1, 2:, :] = Eperp_local
+        E[..., 2, 2:, :] = 0.
+
+        # The incident field is stored in the lab x, y basis, so rotate it into
+        # the transverse basis of the initial direction of propagation. This
+        # is the identity at normal incidence, and matters when the light
+        # enters at an angle or when there is coarse surface roughness.
+        E[..., 1, :] = np.einsum("...ijl, ...jl -> ...il",
+                                 basis[..., 0, :], E[..., 1, :].copy())
+
+        # Rotate each scattered field from its own local basis into lab
+        # coordinates. Field event n+1 is produced by the scattering event that
+        # sets direction event n, hence the offset in the basis index.
+        E[..., 2:, :] = np.einsum("...ijkl, ...jkl -> ...ikl",
+                                  basis[..., 1:, :], E[..., 2:, :])
 
         # calculate the step propagation factor. Note that step is in units of
         # sc.LENGTH_UNIT and k is in units of 1/sc.LENGTH_UNIT, so the product

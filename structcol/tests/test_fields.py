@@ -26,6 +26,7 @@ import structcol as sc
 from .. import montecarlo as mc
 from .. import detector as det
 from .. import detector_polarization_phase as detp
+from pymie import mie
 import numpy as np
 import xarray as xr
 from numpy.testing import assert_almost_equal, assert_allclose
@@ -243,7 +244,29 @@ def test_field_normalized():
     assert_almost_equal(np.sum(field_mag)/(ntrajectories*(nevents+1)), 1,
                         decimal=15)
 
-def test_field_perp_direction():
+def _polystyrene_model():
+    """Shared sample for the geometry tests below."""
+    radius = sc.Quantity('0.140 um')
+    volume_fraction = 0.55
+    index_imag = sc.ConstantIndex(2.1e-4*1j)
+    index_particle = sc.index.polystyrene + index_imag
+    sphere = sc.Sphere(index_particle, radius)
+
+    return sc.model.HardSpheres(sphere, volume_fraction, sc.index.vacuum,
+                                sc.index.vacuum)
+
+
+# The initial direction of propagation is along z only at normal incidence on a
+# flat surface. When the light enters at an angle, or when coarse surface
+# roughness tilts the local surface normal, the incident field has to be rotated
+# into the transverse basis of the initial direction, or it is not transverse.
+@pytest.mark.parametrize("kwargs", [
+    {},
+    {"incidence_theta_min": sc.Quantity('0 deg'),
+     "incidence_theta_max": sc.Quantity('16 deg')},
+    {"coarse_roughness": 0.01},
+], ids=["normal_incidence", "oblique_incidence", "coarse_roughness"])
+def test_field_perp_direction(kwargs):
     # calculate fields and directions
 
     # This test should pass regardless of the state of the random number
@@ -252,29 +275,18 @@ def test_field_perp_direction():
     # incident light wavelength
     wavelength = sc.Quantity('600.0 nm')
 
-    # sample parameters
-    radius = sc.Quantity('0.140 um')
-    volume_fraction = 0.55
-    index_imag = sc.ConstantIndex(2.1e-4*1j)
-    index_particle = sc.index.polystyrene + index_imag
-
-    sphere = sc.Sphere(index_particle, radius)
-    index_matrix = sc.index.vacuum
-    index_medium = sc.index.vacuum
-
     boundary = 'film'
 
     # Monte Carlo parameters
-    ntrajectories = 10
+    ntrajectories = 200
     nevents = 10
 
     # set up scattering model
-    model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
-                                 index_medium)
+    model = _polystyrene_model()
 
     # Initialize and run simulation
     sim = mc.Simulation(model, wavelength, nevents, ntrajectories, boundary,
-                        fields=True)
+                        fields=True, **kwargs)
     sim.run()
 
     # direction at event=n and field at event=n+1 should be orthogonal
@@ -287,7 +299,147 @@ def test_field_perp_direction():
     #            trajectories.direction[1,:,:]*trajectories.fields[1,1:,:] +
     #            trajectories.direction[2,:,:]*trajectories.fields[2,1:,:])
 
-    assert_almost_equal(np.sum(dot_prod), 0., decimal=14)
+    # check every trajectory and event, not just the sum, so that violations of
+    # opposite sign cannot cancel
+    assert_allclose(np.abs(dot_prod).max().item(), 0., atol=1e-13)
+
+
+def test_scattering_angle_matches_sampled_theta():
+    """
+    The angle between successive directions of propagation must equal the
+    sampled scattering angle theta at every event.
+
+    theta and phi are defined relative to the previous direction of propagation
+    and scattering plane, so the per-event rotations have to be composed as
+    M_n = M_(n-1).R_n. Composing them the other way round, as k_n = R_n.k_(n-1),
+    rotates about the global axes instead, and then the angle between
+    successive directions equals theta only for the first event.
+    """
+    wavelength = sc.Quantity('600.0 nm')
+    ntrajectories = 300
+    nevents = 8
+    model = _polystyrene_model()
+
+    for fields in (False, True):
+        rng = np.random.default_rng(7)
+        sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+                            fields=fields, rng=rng)
+
+        # run the pieces by hand so we can compare the sampled angles against
+        # the directions they produced
+        angles = sim.sample_angles(rng=rng)
+        if fields:
+            *local_fields, alpha = sim.calc_local_fields(angles)
+            sim.scatter(angles, effective_azimuth=alpha)
+        else:
+            sim.scatter(angles)
+
+        k = (sim.traj["direction"].squeeze()
+             .transpose("component", "event", "trajectory").to_numpy())
+        theta = (angles["theta"].squeeze()
+                 .transpose("event", "trajectory").to_numpy())
+
+        for n in range(1, nevents):
+            cos_angle = np.clip(np.einsum("ij,ij->j", k[:, n, :], k[:, n-1, :]),
+                                -1, 1)
+            assert_allclose(np.arccos(cos_angle), theta[n-1], atol=1e-12,
+                            err_msg=f"fields={fields}, event {n}")
+
+
+def test_field_matches_amplitude_scattering_matrix():
+    """
+    The field must obey the textbook scattering rule when it is reconstructed
+    from the trajectory directions alone.
+
+    For a scattering event taking k_in to k_out, the scattering plane normal is
+    s ~ k_in x k_out, the parallel directions are p = s x k, and the field
+    transforms as
+
+        E_out = S2 (E_in . p_in) p_out + S1 (E_in . s) s
+
+    with S1, S2 evaluated at the actual geometric scattering angle
+    arccos(k_in . k_out). This ties together the sampled angles, the directions
+    and the fields, so it catches errors in the geometry that
+    test_field_perp_direction cannot: that test only checks the field and the
+    direction against each other, and passes even when both are wrong in the
+    same way.
+
+    The comparison is made through the overlap
+    |<E_pred|E_model>| / (|E_pred| |E_model|), which is insensitive to the
+    overall complex phase and normalization that the model applies.
+    """
+    wavelength = sc.Quantity('600.0 nm')
+    ntrajectories = 300
+    nevents = 7
+    model = _polystyrene_model()
+
+    sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+                        fields=True, coherent=False,
+                        rng=np.random.default_rng(11))
+    sim.run()
+
+    k = (sim.traj["direction"].squeeze()
+         .transpose("component", "event", "trajectory").to_numpy())
+    fields = (sim.traj["fields"].squeeze()
+              .transpose("component", "event", "trajectory").to_numpy())
+
+    m = sc.index.ratio(model.sphere.n(wavelength),
+                       model.index_external(wavelength))
+    x = sc.size_parameter(model.index_external(wavelength),
+                          model.sphere.radius_q)
+
+    # field at event n+1 comes from the field at event n and the scattering
+    # event that takes direction event n-1 to direction event n
+    for n in range(1, nevents - 1):
+        k_in, k_out = k[:, n-1, :], k[:, n, :]
+        theta = np.arccos(np.clip(np.einsum("ij,ij->j", k_in, k_out), -1, 1))
+
+        S1, S2 = mie.amplitude_scattering_matrix(m.to_numpy(), x.to_numpy(),
+                                                 theta)[:2]
+        S1, S2 = S1[0], S2[0]
+
+        perp = np.cross(k_in, k_out, axis=0)
+        perp = perp/np.linalg.norm(perp, axis=0)
+        par_in = np.cross(perp, k_in, axis=0)
+        par_out = np.cross(perp, k_out, axis=0)
+
+        field_in = fields[:, n, :]
+        predicted = (S2*np.einsum("ij,ij->j", field_in, par_in)*par_out
+                     + S1*np.einsum("ij,ij->j", field_in, perp)*perp)
+        actual = fields[:, n+1, :]
+
+        norm = (np.linalg.norm(predicted, axis=0)
+                * np.linalg.norm(actual, axis=0))
+        valid = norm > 0
+        overlap = (np.abs(np.einsum("ij,ij->j", predicted,
+                                    np.conj(actual)))[valid]/norm[valid])
+
+        assert_allclose(overlap, 1., atol=1e-10,
+                        err_msg=f"field event {n+1} disagrees with Mie theory")
+
+
+def test_local_fields_do_not_underflow():
+    """
+    The field in the local scattering-plane basis must not underflow.
+
+    calc_local_fields() multiplies by the Mie amplitudes at every event, and
+    |S| ~ 1e-2 is typical, so without renormalization the field decays
+    geometrically and reaches exactly zero after roughly 230 events. Both the
+    published simulations use nevents=300.
+    """
+    wavelength = sc.Quantity('600.0 nm')
+    nevents = 300
+    model = _polystyrene_model()
+
+    sim = mc.Simulation(model, wavelength, nevents, 100, 'film', fields=True,
+                        coherent=False, rng=np.random.default_rng(2))
+    sim.run()
+
+    magnitude = np.sqrt((np.abs(sim.traj.fields)**2).sum("component"))
+    # every event after the light has entered the sample should carry a
+    # normalized field
+    assert_allclose(magnitude.isel(event=slice(1, None)).min().item(), 1.,
+                    atol=1e-10)
 
 @pytest.mark.slow
 def test_field_reflectance_mc():
@@ -340,8 +492,15 @@ def test_field_reflectance_mc():
     refl_fields, _ = detp.calc_refl_fields(trajectories, refl_indices,
                                            refl_per_traj)
 
-    refl_fields_expected = 0.847085540141198
-    refl_intensity_expected = 0.42164540478888135
+    # These values changed when the per-event rotations in Simulation.scatter()
+    # were composed as M_n = M_(n-1).R_n instead of k_n = R_n.k_(n-1); see
+    # test_scattering_angle_matches_sampled_theta. Note that refl_fields is the
+    # coherent sum over trajectories for a *single* realization, which
+    # fluctuates by a factor of a few from run to run (see the averaging
+    # section of fields_montecarlo_tutorial.ipynb), so this pins a noisy
+    # quantity and is a change detector rather than a physical check.
+    refl_fields_expected = 0.1658499030784423
+    refl_intensity_expected = 0.44778955600777637
 
     assert_allclose(refl_fields, refl_fields_expected)
     assert_allclose(reflectance, refl_intensity_expected)
@@ -406,42 +565,39 @@ def test_field_co_cross_mc():
     refl_intensity = xr.concat(refl_intensity, dim=sc.Coord.WAVELEN)
     refl = xr.concat(refl, dim=sc.Coord.WAVELEN)
 
-    R_expected = [0.681824026794771, 0.6948436254210142, 0.6576767551090704,
-                  0.6485419612486806, 0.6105017450658912, 0.6102481369185175,
-                  0.5589356952841685, 0.5575609139175314, 0.5757231116604751,
-                  0.6101266205743023, 0.5758022190004686, 0.5538054214886035,
-                  0.5142860097093124, 0.4719620939391233, 0.4205562551205015,
-                  0.3883739385932425, 0.3574811679229245]
+    R_expected = [0.6723125489776689, 0.6756499212597664, 0.6909865799759808, 0.649395107593971,
+                  0.619577559014813, 0.615998983925136, 0.5898717085687634,
+                  0.5344810686115075, 0.5955547525515769, 0.6086713439001297,
+                  0.605357605592545, 0.5404819416176686, 0.5147264459821421,
+                  0.47589597330875494, 0.4242056307724098, 0.38519664732049047,
+                  0.3808001264718082]
 
-    R_field_expected = [0.3626543518711462, 0.0306672725382851,
-                        0.5178847497439574, 0.5465049385535037,
-                        0.5070103142325996, 0.1416152524929539,
-                        0.8027926324213841, 0.673762892762059,
-                        0.6225394037886574, 0.2372123626377186,
-                        0.8052257716227321, 0.0735115248657295,
-                        0.2522144681296133, 0.5644993025105376,
-                        0.1734982422263054, 0.2870212243854156,
-                        0.8886495346470026]
+    R_field_expected = [0.7352065272670418, 0.19521026993873042, 0.316631287409246, 1.5694643672046518,
+                        0.8337033514858543, 0.5730411692505752,
+                        0.32100132970971157, 0.5553568016404844,
+                        0.29390489579216905, 1.257053797573928,
+                        0.17820523266888136, 0.22472063608861625,
+                        0.3846210287872522, 0.9234891547558143,
+                        0.23423198108232926, 0.3616693329932167,
+                        1.2570053143698594]
 
-    R_co_expected = [0.6141695404470863, 0.0098696033520181,
-                     0.0748191253744284, 0.4103535873775929,
-                     0.4390780168485519, 0.0445395734685438,
-                     0.7874658874433945, 0.5028643066974801,
-                     0.6949040323091793, 0.4176607301767828,
-                     0.4923441854492846, 0.0548067019386495,
-                     0.2177058562642929, 1.                ,
-                     0.3587733294207009, 0.0128780523547323,
-                     0.9343376932895652]
+    R_co_expected = [0.025764286295749162, 0.014883538291596258, 0.14525434560033781,
+                     0.2759166924307205, 0.5946929643388226,
+                     0.4066517039607467, 0.19128937912745025,
+                     0.03457092352652915, 0.031206513524403474,
+                     0.9696352490634595, 0.05312098293543934,
+                     0.1563747098234425, 0.0938330746758567,
+                     0.7021014122818408, 0.06611590332601121,
+                     0.11641426410285208, 1.0]
 
-    R_cross_expected = [0.1953611865919296, 0.0354554312342273,
-                        0.8360006159401974, 0.5331380508089987,
-                        0.3199934371327841, 0.1412198603148455,
-                        0.9080514739101992, 0.9219773694619121,
-                        0.3613434803108841, 0.0652942242999119,
-                        0.9062551372456892, 0.0765793936675313,
-                        0.1186042074419764, 0.1034226985228095,
-                        0.0100856579063141, 0.5112362551840111,
-                        1.                ]
+    R_cross_expected = [0.8814785435249276, 0.1946572365571307, 0.1391009441343126, 1.0,
+                        0.03632785349120887, 0.1375388200146279,
+                        0.035404386076418916, 0.80084447716478,
+                        0.42195759052703274, 0.19441326589564878,
+                        0.13524360109412398, 0.03264930712538257,
+                        0.3986281708863269, 0.03980184235236388,
+                        0.1577750414511043, 0.0884783757509284,
+                        0.13951727483939816]
 
     # drop volume fraction coordinate before comparing
     refl = refl.squeeze(drop=True)
@@ -458,3 +614,63 @@ def test_field_co_cross_mc():
     assert_allclose(refl["co"]/np.max(refl["co"]), R_co_expected, rtol=3e-2)
     assert_allclose(refl["cross"]/np.max(refl["cross"]), R_cross_expected,
                     rtol=3e-2)
+
+
+@pytest.mark.slow
+def test_fields_intensity_matches_no_fields():
+    """
+    Reflectance from trajectories propagated *with* fields must agree with
+    reflectance from trajectories propagated without them.
+
+    The fields are not used in this calculation: the reflectance comes from the
+    trajectory weights either way. What differs is the azimuthal angle used to
+    propagate the direction. Without fields it is the sampled phi; with fields
+    it is alpha = gamma + phi, where gamma is the polarization angle of the
+    incoming field. Both must give the same reflectance for an isotropic
+    sample, since an isotropic medium cannot make the total reflectance depend
+    on the incident polarization.
+
+    This is a statistical test, so it averages over several seeds and compares
+    against the combined standard error. The seeds are fixed so that it is
+    reproducible.
+    """
+    wavelengths = sc.Quantity(np.array([500., 600., 700.]), 'nm')
+
+    radius = sc.Quantity('0.140 um')
+    volume_fraction = 0.55
+    index_particle = sc.index.polystyrene + sc.ConstantIndex(2.1e-5*1j)
+    sphere = sc.Sphere(index_particle, radius)
+    model = sc.model.HardSpheres(sphere, volume_fraction, sc.index.vacuum,
+                                 sc.index.vacuum)
+
+    thickness = sc.Quantity('80 um')
+    ntrajectories = 1000
+    nevents = 100
+    nseeds = 5
+
+    def reflectance(wavelength, fields, seed):
+        sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+                            fields=fields, coherent=False,
+                            rng=np.random.default_rng(seed))
+        sim.run()
+        result = det.calc_refl_trans(sim, thickness, return_extra=True)
+        return result[13].squeeze().item()
+
+    for i in range(wavelengths.size):
+        with_fields = np.array([reflectance(wavelengths[i], True, seed)
+                                for seed in range(nseeds)])
+        without = np.array([reflectance(wavelengths[i], False, seed)
+                            for seed in range(nseeds)])
+
+        difference = with_fields.mean() - without.mean()
+        error = np.sqrt(with_fields.std(ddof=1)**2
+                        + without.std(ddof=1)**2)/np.sqrt(nseeds)
+
+        # 4 sigma, so that the test is not flaky if the seeds are ever changed,
+        # while still catching the ~0.6 rad per-event geometry error that a
+        # wrongly composed rotation introduces
+        assert np.abs(difference) < 4*error, (
+            f"at {wavelengths[i]}: reflectance with fields "
+            f"{with_fields.mean():.5f} vs without {without.mean():.5f}, "
+            f"difference {difference:+.5f} +- {error:.5f} "
+            f"({difference/error:+.1f} sigma)")
