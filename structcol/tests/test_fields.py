@@ -334,15 +334,11 @@ def test_scattering_angle_matches_sampled_theta():
         else:
             sim.scatter(angles)
 
-        k = (sim.traj["direction"].squeeze()
-             .transpose("component", "event", "trajectory").to_numpy())
-        theta = (angles["theta"].squeeze()
-                 .transpose("event", "trajectory").to_numpy())
-
+        k = sim.traj["direction"]
+        theta = angles["theta"]
         for n in range(1, nevents):
-            cos_angle = np.clip(np.einsum("ij,ij->j", k[:, n, :], k[:, n-1, :]),
-                                -1, 1)
-            assert_allclose(np.arccos(cos_angle), theta[n-1], atol=1e-12,
+            cos_angle = xr.dot(k.sel(event = n), k.sel(event = n-1), dim = ("component"))
+            assert_allclose(np.arccos(cos_angle.to_numpy()), theta.sel(event = n).to_numpy(), atol=1e-12,
                             err_msg=f"fields={fields}, event {n}")
 
 
