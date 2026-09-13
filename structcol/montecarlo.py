@@ -976,6 +976,26 @@ class Simulation:
             # basis. We use numpy for performance. The overhead of xr.dot() is
             # too costly in a loop. Note R.data[..., n-1, :] is the rotation
             # for event n because R has nevents-1 events and kn has nevents+1.
+            #
+            # The einsum is the ordinary matrix product M.R_n, taken separately
+            # for each trajectory: the free indices i and k label the rows and
+            # columns of the 3x3 frame, l labels the trajectory, and j is
+            # summed over. Written out,
+            #
+            #     M_new[i, k] = sum_j M[i, j] * R_n[j, k].
+            #
+            # The explicit equivalent below is much slower but shows the
+            # contraction directly, and can be swapped in to check the einsum:
+            #
+            # R_n = R.isel(event=n-1)
+            # M_new = np.zeros_like(M)
+            # for i in range(3):
+            #     for k in range(3):
+            #         for j in range(3):
+            #             M_new[..., i, k, :] += (
+            #                 M[..., i, j, :]
+            #                 * R_n.isel(i=j, component=k).to_numpy())
+            # M = M_new
             M = np.einsum("...ijl, ...jkl -> ...ikl", M, R.data[..., n-1, :])
             kn.data[..., n, :] = M[..., :, 2, :]
             if fields:
@@ -1297,11 +1317,43 @@ class Simulation:
         E[..., 1, :] = np.einsum("...ijl, ...jl -> ...il",
                                  basis[..., 0, :], E[..., 1, :].copy())
 
+        # The einsum above is a matrix-vector product for each trajectory: i
+        # labels the component of the rotated field, l the trajectory, and j
+        # is summed over. Written out,
+        #
+        #     E_new[i] = sum_j basis_0[i, j] * E_1[j].
+        #
+        # Note that E[..., 1, :] selects event 1 for every component, whereas
+        # E[..., i, 1, :] selects one component of it. The equivalent explicit
+        # version, much slower but directly readable:
+        #
+        # E_1 = E[..., 1, :].copy()
+        # for i in range(3):
+        #     E[..., i, 1, :] = sum(basis[..., i, j, 0, :]*E_1[..., j, :]
+        #                           for j in range(3))
+
         # Rotate each scattered field from its own local basis into lab
         # coordinates. Field event n+1 is produced by the scattering event that
         # sets direction event n, hence the offset in the basis index.
         E[..., 2:, :] = np.einsum("...ijkl, ...jkl -> ...ikl",
                                   basis[..., 1:, :], E[..., 2:, :])
+
+        # The einsum above is the same matrix-vector product as for the
+        # incident field, but applied to every event at once: i labels the
+        # component of the rotated field, k the event, l the trajectory, and j
+        # is summed over. For each event k,
+        #
+        #     E_new[i, k] = sum_j basis[i, j, k] * E_local[j, k].
+        #
+        # The basis index is offset by one because field event k + 2 is
+        # produced by the scattering event that sets direction event k + 1.
+        # The equivalent explicit version, much slower but directly readable:
+        #
+        # E_local = E[..., 2:, :].copy()
+        # for i in range(3):
+        #     E[..., i, 2:, :] = sum(
+        #         basis[..., i, j, 1:, :]*E_local[..., j, :, :]
+        #         for j in range(3))
 
         # calculate the step propagation factor. Note that step is in units of
         # sc.LENGTH_UNIT and k is in units of 1/sc.LENGTH_UNIT, so the product

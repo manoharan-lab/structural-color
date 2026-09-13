@@ -386,9 +386,24 @@ def test_field_matches_amplitude_scattering_matrix():
 
     # field at event n+1 comes from the field at event n and the scattering
     # event that takes direction event n-1 to direction event n
+    #
+    # Every einsum in this loop is the same contraction, "ij,ij->j": a dot
+    # product over the component axis i, taken separately for each trajectory
+    # j. Written out it is just
+    #
+    #     np.einsum("ij,ij->j", a, b) == sum(a[i, :]*b[i, :] for i in range(3))
+    #
+    # which can be substituted in anywhere below to check the einsum. The
+    # xarray equivalent, used in test_scattering_angle_matches_sampled_theta
+    # above, is xr.dot(a, b, dim="component"); here the arrays have already
+    # been converted to numpy so that they can be passed to pymie.
     for n in range(1, nevents - 1):
         k_in, k_out = k[:, n-1, :], k[:, n, :]
+        # per-trajectory dot product k_in . k_out, i.e. cos of the deflection
         theta = np.arccos(np.clip(np.einsum("ij,ij->j", k_in, k_out), -1, 1))
+        # equivalently:
+        # cos_theta = sum(k_in[i, :]*k_out[i, :] for i in range(3))
+        # theta = np.arccos(np.clip(cos_theta, -1, 1))
 
         S1, S2 = mie.amplitude_scattering_matrix(m.to_numpy(), x.to_numpy(),
                                                  theta)[:2]
@@ -400,15 +415,26 @@ def test_field_matches_amplitude_scattering_matrix():
         par_out = np.cross(perp, k_out, axis=0)
 
         field_in = fields[:, n, :]
+        # the two einsums project the incoming field onto the in-plane and
+        # perpendicular directions; each is a per-trajectory dot product
         predicted = (S2*np.einsum("ij,ij->j", field_in, par_in)*par_out
                      + S1*np.einsum("ij,ij->j", field_in, perp)*perp)
+        # equivalently:
+        # E_par = sum(field_in[i, :]*par_in[i, :] for i in range(3))
+        # E_perp = sum(field_in[i, :]*perp[i, :] for i in range(3))
+        # predicted = S2*E_par*par_out + S1*E_perp*perp
         actual = fields[:, n+1, :]
 
         norm = (np.linalg.norm(predicted, axis=0)
                 * np.linalg.norm(actual, axis=0))
         valid = norm > 0
+        # per-trajectory dot product of the predicted field with the
+        # conjugate of the model's field, which is the unnormalized overlap
         overlap = (np.abs(np.einsum("ij,ij->j", predicted,
                                     np.conj(actual)))[valid]/norm[valid])
+        # equivalently:
+        # inner = sum(predicted[i, :]*np.conj(actual)[i, :] for i in range(3))
+        # overlap = np.abs(inner)[valid]/norm[valid]
 
         assert_allclose(overlap, 1., atol=1e-10,
                         err_msg=f"field event {n+1} disagrees with Mie theory")
