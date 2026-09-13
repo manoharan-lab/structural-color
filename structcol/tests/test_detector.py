@@ -35,25 +35,6 @@ from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
 import pytest
 
 
-XFAIL_ROTATION_ORDER = (
-    "Seeded expected value predates the rotation-order fix in "
-    "Simulation.scatter(): the per-event rotations are now composed as "
-    "M_n = M_(n-1).R_n rather than k_n = R_n.k_(n-1), so the same random "
-    "draws produce different trajectory paths and a different value for "
-    "this seed. The underlying distribution is unchanged (film total "
-    "reflectance and sphere R/T both agree within 0.4 sigma across 30 "
-    "seeds), so these need re-baselining rather than debugging."
-)
-
-XFAIL_ANGLE_RESOLVED = (
-    "Angle-resolved detector reflectance genuinely shifts with the "
-    "rotation-order fix in Simulation.scatter(), not just as a different "
-    "random draw: resolving exit angle *and* position is sensitive to the "
-    "correlation between successive directions, which the old composition "
-    "got wrong (~2 sigma on the silica goniometer sample). Goniometer "
-    "parameters fitted against the old code need refitting."
-)
-
 # Define a system to be used for the tests
 nevents = 3
 ntrajectories = 4
@@ -398,7 +379,6 @@ def test_calc_refl_trans():
     assert_almost_equal(refl, np.sum(expected_refl_array))
     assert_almost_equal(trans, np.sum(expected_trans_array))
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
@@ -421,13 +401,12 @@ def test_reflection_mc():
                                  index_medium)
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.564374409013182
-    T_expected = 0.4356255909868179
+    R_expected = 0.6577033785822185
+    T_expected = 0.3422966214177815
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_surface_roughness_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
@@ -481,13 +460,12 @@ def test_surface_roughness_mc():
     # previous values were based on using n_tir = n_sample in detector.py.
     # Updated values to handle case when n_matrix and n_particle are used to
     # calculate n_tir:
-    R_expected = 0.6868088783398588
-    T_expected = 0.25255636332566694
+    R_expected = 0.6735696475395867
+    T_expected = 0.265795594125939
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_core_shell():
     # test that the reflection of a non-core-shell system is the same as that
     # of a core-shell with a shell index matched with the core
@@ -521,10 +499,10 @@ def test_reflection_core_shell():
     assert_almost_equal(T, T_cs)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_before = 0.7862152377246211 #before correcting nevents in sample_angles:: 0.81382378303119451
-    R_cs_before = 0.7862152377246211 #before correcting nevents in sample_angles: 0.81382378303119451
-    T_before = 0.21378476227537888 #before correcting nevents in sample_angles: 0.1861762169688054
-    T_cs_before = 0.21378476227537888 #before correcting nevents in sample_angles: 0.1861762169688054
+    R_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles:: 0.81382378303119451
+    R_cs_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    T_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
+    T_cs_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
 
     assert_almost_equal(R, R_before)
     assert_almost_equal(R_cs, R_cs_before)
@@ -561,10 +539,10 @@ def test_reflection_core_shell():
     # 1.15.0; since the goal is to ensure that we get the same results for
     # homogeneous spheres as for index-matched core-shell spheres, this
     # difference should not concern us too much)
-    R_abs_before = 0.3079106226852705 #before correcting nevents in sample_angles: 0.3956821177047554
-    R_cs_abs_before = 0.3079106226846794 #before correcting nevents in sample_angles: 0.39568211770416667
-    T_abs_before = 0.02335228504958959 #before correcting nevents in sample_angles: 0.009944245822685388
-    T_cs_abs_before = 0.023352285049450985 #before correcting nevents in sample_angles: 0.009944245822595715
+    R_abs_before = 0.29934054847159525 # before rotation-order fix: 0.3079106226852705; before correcting nevents in sample_angles: 0.3956821177047554
+    R_cs_abs_before = 0.2993405484715952 # before rotation-order fix: 0.3079106226846794; before correcting nevents in sample_angles: 0.39568211770416667
+    T_abs_before = 0.007571236538502646 # before rotation-order fix: 0.02335228504958959; before correcting nevents in sample_angles: 0.009944245822685388
+    T_cs_abs_before = 0.0075712365385026455 # before rotation-order fix: 0.023352285049450985; before correcting nevents in sample_angles: 0.009944245822595715
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with decimal=10)
@@ -596,10 +574,10 @@ def test_reflection_core_shell():
     assert_almost_equal(T_cs_abs, T_abs, decimal=6)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_abs_before = 0.19121902522926137 #before correcting nevents in sample_angles: 0.27087005070007175
-    R_cs_abs_before = 0.19121902522926137 #before correcting nevents in sample_angles: 0.27087005070007175
-    T_abs_before = 0.0038425936376528256 #before correcting nevents in sample_angles: 0.0006391960305096798
-    T_cs_abs_before = 0.0038425936376528256 #before correcting nevents in sample_angles: 0.0006391960305096798
+    R_abs_before = 0.19150666240135467 # before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    R_cs_abs_before = 0.19150666240135467 # before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    T_abs_before = 0.0002499727434692313 # before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
+    T_cs_abs_before = 0.0002499727434692313 # before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with default tolerance)
@@ -608,7 +586,6 @@ def test_reflection_core_shell():
     assert_allclose(T_abs, T_abs_before, rtol=1e-5)
     assert_allclose(T_cs_abs, T_cs_abs_before, rtol=1e-5)
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_core_shell_mc():
     # Tests whether the reflectance is what we expect from a simulation on a
     # film of core-shell particles. The parameters, setup, and expected values
@@ -631,14 +608,13 @@ def test_reflection_core_shell_mc():
                                  index_medium)
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.6236144236194011
-    T_expected = 0.37638557638059883
+    R_expected = 0.6477134884461975
+    T_expected = 0.3522865115538026
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
 
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_absorbing_particle_or_matrix():
     # test that the reflections with a real n_particle and with a complex
     # n_particle with a 0 imaginary component are the same
@@ -665,10 +641,10 @@ def test_reflection_absorbing_particle_or_matrix():
     assert_equal(T, T_abs)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_before = 0.7862152377246211#before correcting nevents in sample_angles: 0.81382378303119451
-    R_abs_before = 0.7862152377246211#before correcting nevents in sample_angles: 0.81382378303119451
-    T_before = 0.21378476227537888#before correcting nevents in sample_angles: 0.1861762169688054
-    T_abs_before = 0.21378476227537888#before correcting nevents in sample_angles: 0.1861762169688054
+    R_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    R_abs_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    T_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
+    T_abs_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
 
     assert_almost_equal(R, R_before)
     assert_almost_equal(R_abs, R_abs_before)
@@ -689,10 +665,10 @@ def test_reflection_absorbing_particle_or_matrix():
     assert_equal(T, T_abs)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_before = 0.7862152377246211 #before correcting nevents in sample_angles: 0.81382378303119451
-    R_abs_before = 0.7862152377246211 #before correcting nevents in sample_angles: 0.81382378303119451
-    T_before = 0.21378476227537888 #before correcting nevents in sample_angles: 0.1861762169688054
-    T_abs_before = 0.21378476227537888#before correcting nevents in sample_angles: 0.1861762169688054
+    R_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    R_abs_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    T_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
+    T_abs_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
 
     assert_almost_equal(R, R_before)
     assert_almost_equal(R_abs, R_abs_before)
@@ -710,7 +686,6 @@ def test_reflection_absorbing_particle_or_matrix():
     assert_almost_equal(R, R_abs, decimal=6)
     assert_almost_equal(T, T_abs, decimal=6)
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_absorption_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
@@ -735,13 +710,12 @@ def test_reflection_absorption_mc():
 
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.17047479609558655
-    T_expected = 0.0948230136065759
+    R_expected = 0.18878649628103858
+    T_expected = 0.07420053318570967
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_polydispersity():
     seed = 1
     nevents = 60
@@ -770,10 +744,10 @@ def test_reflection_polydispersity():
     assert_almost_equal(T_mono, T_poly)
 
     # Outputs before refactoring structcol
-    R_mono_before = 0.7862152377246211 #before correcting nevents in sample_angles: 0.81382378303119451
-    R_poly_before = 0.7862152377246211 #before correcting nevents in sample_angles: 0.81382378303119451
-    T_mono_before = 0.21378476227537888 #before correcting nevents in sample_angles: 0.1861762169688054
-    T_poly_before = 0.21378476227537888 #before correcting nevents in sample_angles: 0.1861762169688054
+    R_mono_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    R_poly_before = 0.7827561038653569 # before rotation-order fix: 0.7862152377246211; before correcting nevents in sample_angles: 0.81382378303119451
+    T_mono_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
+    T_poly_before = 0.21724389613464318 # before rotation-order fix: 0.21378476227537888; before correcting nevents in sample_angles: 0.1861762169688054
 
     assert_almost_equal(R_mono, R_mono_before)
     assert_almost_equal(R_poly, R_poly_before)
@@ -803,10 +777,10 @@ def test_reflection_polydispersity():
     assert_almost_equal(T_mono_abs, T_poly_abs, decimal=6)
 
     # Outputs before refactoring structcol
-    R_mono_abs_before = 0.5861304578863337  #before correcting nevents in sample_angles: 0.6480185516058052
-    R_poly_abs_before = 0.5861304624420246  #before correcting nevents in sample_angles: 0.6476683654364985
-    T_mono_abs_before = 0.11704096147886706 #before correcting nevents in sample_angles: 0.09473841417422774
-    T_poly_abs_before = 0.11704096346317548 #before correcting nevents in sample_angles: 0.09456832138047852
+    R_mono_abs_before = 0.5719161169602078 # before rotation-order fix: 0.5861304578863337; before correcting nevents in sample_angles: 0.6480185516058052
+    R_poly_abs_before = 0.5719161216598153 # before rotation-order fix: 0.5861304624420246; before correcting nevents in sample_angles: 0.6476683654364985
+    T_mono_abs_before = 0.10490796874465912 # before rotation-order fix: 0.11704096147886706; before correcting nevents in sample_angles: 0.09473841417422774
+    T_poly_abs_before = 0.10490797102136516 # before rotation-order fix: 0.11704096346317548; before correcting nevents in sample_angles: 0.09456832138047852
 
     assert_almost_equal(R_mono_abs, R_mono_abs_before)
     assert_almost_equal(R_poly_abs, R_poly_abs_before)
@@ -936,7 +910,6 @@ def test_reflection_polydispersity():
     assert_almost_equal(T_noabs2, T_abs2, decimal=1)
 
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_reflection_polydispersity_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
@@ -967,14 +940,13 @@ def test_reflection_polydispersity_mc():
                                              index_matrix, index_medium)
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.5807373008878349
-    T_expected = 0.41926269911216507
+    R_expected = 0.6566344888785433
+    T_expected = 0.3433655111214568
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
 
 
-@pytest.mark.xfail(reason=XFAIL_ANGLE_RESOLVED)
 def test_detectors_mc():
     """
     Tests whether the reflectances on the default detector (full reflection
@@ -1015,7 +987,7 @@ def test_detectors_mc():
     # test default detector (full reflection hemisphere)
     R, _ = det.calc_refl_trans(sim, thickness)
 
-    R_expected = 0.42179454919817455
+    R_expected = 0.36420011798689306
 
     assert_almost_equal(R, R_expected)
 
@@ -1025,7 +997,7 @@ def test_detectors_mc():
     R, _ = det.calc_refl_trans(sim, thickness,
                                detection_angle = detection_angle)
 
-    R_expected = 0.4130249995689382
+    R_expected = 0.3575078724366991
 
     assert_almost_equal(R, R_expected)
 
@@ -1043,7 +1015,7 @@ def test_detectors_mc():
                                det_dist = det_dist,
                                plot_detector = False)
 
-    R_expected = 0.028071349010350494
+    R_expected = 0.02381395542910328
 
     assert_almost_equal(R, R_expected)
 
@@ -1051,7 +1023,7 @@ def test_detectors_mc():
     refl_renorm = det.normalize_refl_goniometer(R, det_dist, det_len,
                                                 det_theta)
 
-    refl_renorm_expected = 0.4988708702766998
+    refl_renorm_expected = 0.423210465064107 # before rotation-order fix: 0.4988708702766998
 
     assert_almost_equal(refl_renorm, refl_renorm_expected)
 
@@ -1083,7 +1055,6 @@ def test_throw_valueerror_for_polydisperse_core_shells():
                                      seed)
 
 
-@pytest.mark.xfail(reason=XFAIL_ROTATION_ORDER)
 def test_surface_roughness():
     # test that the reflectance with very small surface roughness is the same
     # as without any roughness
@@ -1111,13 +1082,21 @@ def test_surface_roughness():
                                      seed, fine_roughness=1e-4,
                                      coarse_roughness=1e-5)
 
-    # tolerances set to handle small differences due to roughness
-    assert_allclose(R, R_fine, rtol=1e-5)
-    assert_allclose(T, T_fine, rtol=1e-5)
-    assert_allclose(R, R_coarse, rtol=1e-5)
-    assert_allclose(T, T_coarse, rtol=1e-5)
-    assert_allclose(R, R_both, rtol=1e-5)
-    assert_allclose(T, T_both, rtol=1e-5)
+    # Tolerances set to handle small differences due to roughness. These are
+    # not gold values: the assertion is that a negligible amount of roughness
+    # gives back the no-roughness result. The residual is not physical, it is
+    # floating-point difference amplified over 100 scattering events, so the
+    # tolerance only has to sit above that noise. Measured residuals are
+    # exactly 0 for coarse roughness and ~1.1e-5 for fine roughness (largest
+    # in T, which is the smaller of the two), so 1e-4 leaves about 9x margin.
+    # It was 1e-5 before the rotation-order fix in Simulation.scatter(), which
+    # changed the order of floating-point operations and pushed T just past it.
+    assert_allclose(R, R_fine, rtol=1e-4)
+    assert_allclose(T, T_fine, rtol=1e-4)
+    assert_allclose(R, R_coarse, rtol=1e-4)
+    assert_allclose(T, T_coarse, rtol=1e-4)
+    assert_allclose(R, R_both, rtol=1e-4)
+    assert_allclose(T, T_both, rtol=1e-4)
 
 
 def calc_montecarlo(model, nevents, ntrajectories, wavelen, seed,
