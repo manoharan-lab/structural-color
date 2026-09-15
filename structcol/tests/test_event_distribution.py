@@ -188,3 +188,59 @@ def test_tir_events():
     # the reflected tir's should always be less than total tir's
     assert_array_less(np.sum(tir_single_refl), np.sum(tir_single))
     assert_array_less(np.sum(tir_all_refl), np.sum(tir_all))
+
+
+def test_calc_path_length():
+    """
+    calc_path_length sums step sizes up to each trajectory's exit event.
+
+    Checked against a direct per-trajectory loop, which is what the function
+    used to do before it was vectorized.
+    """
+    def reference(step, exit_indices):
+        ntraj = len(exit_indices)
+        path_length_traj = sc.Quantity(np.zeros(ntraj), 'um')
+        for i in range(0, ntraj):
+            path_length_traj[i] = np.sum(step[:exit_indices[i], i])
+        return path_length_traj
+
+    rng = np.random.default_rng(12345)
+    nevents, ntraj = 20, 50
+    step = sc.Quantity(rng.random((nevents, ntraj)) * 3, 'um')
+    # cover the full range of exit events, including 0 (never exited) and
+    # nevents (exited on the last event)
+    exit_indices = rng.integers(0, nevents + 1, ntraj)
+    exit_indices[0] = 0
+    exit_indices[1] = nevents
+
+    path_length = ed.calc_path_length(step, exit_indices)
+
+    assert_almost_equal(path_length.to('um').magnitude,
+                        reference(step, exit_indices).to('um').magnitude)
+
+    # a trajectory that never exited has travelled no detected path length
+    assert_equal(path_length[0].to('um').magnitude, 0.)
+
+    # a trajectory exiting on the last event has travelled every step
+    assert_almost_equal(path_length[1].to('um').magnitude,
+                        np.sum(step[:, 1].to('um').magnitude))
+
+    # the result carries length units
+    assert_equal(path_length.dimensionality,
+                 sc.Quantity('1 um').dimensionality)
+
+
+def test_calc_path_length_units():
+    """Step sizes given in other length units are converted, not stripped."""
+    nevents, ntraj = 5, 3
+    values = np.arange(1., nevents * ntraj + 1.).reshape(nevents, ntraj)
+    exit_indices = np.array([0, 3, 5])
+
+    in_um = ed.calc_path_length(sc.Quantity(values, 'um'), exit_indices)
+    in_nm = ed.calc_path_length(sc.Quantity(values * 1000, 'nm'), exit_indices)
+
+    assert_almost_equal(in_um.to('um').magnitude, in_nm.to('um').magnitude)
+
+    # a bare array is taken to already be in microns
+    bare = ed.calc_path_length(values, exit_indices)
+    assert_almost_equal(bare.to('um').magnitude, in_um.to('um').magnitude)
