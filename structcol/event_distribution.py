@@ -69,7 +69,7 @@ def calc_refl_trans_event(refl_per_traj, inc_refl_per_traj, trans_per_traj,
 
 def calc_path_length(step, exit_indices):
     '''
-    Returns reflectance and transmittance as a function of event number
+    Returns the path length travelled before exit for each trajectory
 
     Parameters
     ----------
@@ -88,12 +88,26 @@ def calc_path_length(step, exit_indices):
 
     '''
     ntraj = len(exit_indices)
-    path_length_traj = sc.Quantity(np.zeros(ntraj),'um')
 
-    for i in range(0, ntraj):
-        path_length_traj[i] = np.sum(step[:exit_indices[i],i])
+    if isinstance(step, sc.Quantity):
+        step_um = step.to('um').magnitude
+    else:
+        step_um = np.asarray(step)
+    step_um = step_um[:, :ntraj]
 
-    return path_length_traj
+    exit_indices = np.asarray(exit_indices, dtype=int)
+
+    # Cumulative path length after each event, with a leading row of zeros so
+    # that an exit index of 0 (a trajectory that never exited) gives a path
+    # length of 0. Summing this way rather than looping over trajectories
+    # matters at large ntraj: the loop cost ~0.16 ms per trajectory, which is
+    # several seconds per wavelength once ntraj reaches tens of thousands.
+    cumulative = np.concatenate([np.zeros((1, ntraj)),
+                                 np.cumsum(step_um, axis=0)])
+
+    path_length_traj = cumulative[exit_indices, np.arange(ntraj)]
+
+    return sc.Quantity(path_length_traj, 'um')
 
 
 def calc_refl_trans_event_traj(refl_per_traj, inc_refl_per_traj,
