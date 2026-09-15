@@ -866,7 +866,7 @@ def calc_outcome_weights(inc_fraction, refl_indices, trans_indices,
     stuck_traj_warn = (" \n{0}% of trajectories did not exit the sample. "
                        "Increase Nevents to improve "
                        "accuracy.").format(str(stuck_frac))
-    if stuck_frac >= 20:
+    if stuck_frac >= 5:
         warnings.warn(stuck_traj_warn)
 
     return refl_weights, trans_weights, stuck_weights, absorb_weights
