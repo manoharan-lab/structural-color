@@ -1678,14 +1678,25 @@ def calc_refl_trans(sim,
 
         Returns if return_extra is True
         -------------------------------
-        (refl_indices, trans_indices, stuck_indices, tir_indices,
-         inc_refl_detected/ntraj, refl_weights_pass/ntraj,
-         trans_weights_pass/ntraj, trans_frac, refl_frac,
-         refl_fresnel/ntraj, trans_fresnel/ntraj,
-         reflectance, transmittance,
-         normal_vec_refl, normal_vec_trans
-            These variables can be used to do various extra calculations using
-            the trajectories
+        A tuple, indexed as follows. Callers index it positionally, so the
+        order matters; it is listed with indices for that reason.
+
+          0  refl_indices             8  trans_per_traj
+          1  trans_indices            9  trans_frac
+          2  stuck_indices           10  refl_frac
+          3  tir_indices             11  refl_fresnel/ntraj
+          4  inc_refl_detected/ntraj 12  trans_fresnel/ntraj
+          5  refl_weights_pass/ntraj 13  reflectance
+          6  trans_weights_pass/ntraj 14 transmittance
+          7  refl_per_traj           15  normal_vec_refl
+                                     16  normal_vec_trans
+
+        These variables can be used to do various extra calculations using
+        the trajectories.
+
+        The fields of a film simulation are folded back out of the periodic
+        extension by `detector_polarization_phase.calc_refl_fields`, which
+        needs no extra input from here.
 
     Note
     ----
@@ -1731,8 +1742,15 @@ def calc_refl_trans(sim,
     # Correct indices to account for detector.
     # TODO make this work for trans_indices as well
     if detector:
-        shift_traj_tir(sim.traj, exits["tir"])
-        refl_indices = calc_indices_detected(exits["refl"], sim.traj,
+        # The detector needs the physical exit position and direction, not the
+        # unfolded ones. This used to be done by shift_traj_tir(), which wrote
+        # the result back into sim.traj -- corrupting the caller's trajectory
+        # for every later calculation, including the fields -- and whose own
+        # comment admitted it flipped every event after the second whether or
+        # not the trajectory had been internally reflected. fold_trajectories()
+        # returns a copy and folds every tile correctly.
+        traj_physical = fold_trajectories(sim.traj, thickness, z_low)
+        refl_indices = calc_indices_detected(exits["refl"], traj_physical,
                                              det_theta, det_len, det_dist,
                                              n_samp, n_med,
                                              plot_detector)
