@@ -34,15 +34,19 @@ import xarray as xr
 import warnings
 
 
-def calc_refl_fields(trajectories, refl_indices, refl_per_traj,
-                     components=False):
+def calc_refl_fields(sim, refl_indices, refl_per_traj, components=False):
     """
     Calculates the reflectance by adding fields coherently
 
     Parameters
     ----------
-    trajectories : `xr.Dataset` (dims=..., component, event, trajectory)
-        Trajectories from a `sc.Simulation` object
+    sim : `sc.Simulation`, or `xr.Dataset` (dims=..., component, event,
+        trajectory)
+        The simulation whose fields are to be summed. A bare trajectory Dataset
+        is also accepted, for hand-built trajectories, but then the mirror fold
+        described below cannot be applied, because whether it is needed depends
+        on the sample geometry. Pass the `Simulation` for anything that came
+        out of one.
     refl_indices : `xr.DataArray` (dims=..., trajectory)
         Event indices for reflected trajectories
     refl_per_traj : `xr.DataArray` (dims=..., trajectory)
@@ -58,7 +62,69 @@ def calc_refl_fields(trajectories, refl_indices, refl_per_traj,
     else:
         refl_fields, refl_non_phase / intensity_incident
 
+    Note
+    ----
+    For a film, the stored field is folded back into the physical film before
+    it is summed. This happens automatically and cannot be switched off: it is
+    not an option but a change of coordinates, and the unfolded field is simply
+    not the field a detector would see.
+
+    The film geometry does not reflect an internally reflected packet. It
+    unfolds the trajectory into a periodic extension of the film and lets the
+    packet travel straight on into the next tile (see `detector.find_exits`).
+    That map is an isometry, so every scalar built from the geometry -- step
+    lengths, deflection angles, |kz|, weights -- is exactly right, which is why
+    the direction-only model needs no correction at all.
+
+    It is, however, an *improper* isometry: one mirror reflection in z per
+    boundary crossed. The stored field is a polar vector, so in a tile of odd
+    parity its z component is opposite in sign to the physical one, and the
+    stored frame differs from the physical frame by a determinant of -1. The
+    field has to be mapped back before it can be combined with anything in
+    laboratory coordinates, and in particular before the coherent sum below,
+    which mixes trajectories of different parity.
+
+    The parity is read off the direction rather than recomputed from the
+    positions. Every trajectory here is a reflected one, and a reflected
+    trajectory leaves through the front surface, so its physical kz is
+    negative. The stored kz is that times (-1)**parity, hence
+
+        (-1)**parity = -sign(stored kz),
+
+    which needs neither the thickness nor z_low.
+
+    Two cases this deliberately does nothing to. A trajectory that never
+    crossed a boundary has even parity and a negative stored kz, so the rule
+    returns +1 and leaves it alone -- it is inert there by construction, not by
+    a special case. A transmitted trajectory never reaches this code at all:
+    select_events() returns nan wherever refl_indices is 0, so it is not in the
+    sum, and the nan is filled with +1 so that it cannot perturb anything
+    either.
+
+    The rule would break on a trajectory classified as reflected whose stored
+    kz is positive for some reason other than an odd parity, because that would
+    be flipped with no mirror to undo. For a film that cannot arise:
+    find_exits() decides reflected against transmitted from *which boundary
+    index was crossed* -- the pos_dir truth table on z_floors -- and applies no
+    refraction to the direction before deciding, so the crossing parity and the
+    tile parity are the same bookkeeping and cannot disagree. Cross-tabulating
+    parity against sign(stored kz) over plain, polydisperse and rough films
+    leaves both off-diagonal cells exactly empty, for reflected and transmitted
+    alike. kz is also bounded away from zero at an exit event, since no_tir
+    requires |kz| > cos(theta_c), so the sign is never 0.
+
+    It is not applied to a sphere, where nothing is unfolded and the stored
+    trajectory is already the physical one. The same rule would be wrong there,
+    and for exactly the reason above: exit_kz() refracts the direction at the
+    curved boundary before classifying it, which decouples the two, so a few
+    percent of reflected trajectories have a positive stored kz with no mirror
+    behind it.
+
     """
+    # accept either a Simulation or a bare trajectory Dataset
+    trajectories = getattr(sim, "traj", sim)
+    unfolds = getattr(sim, "boundary", None) == "film"
+
     ntraj = trajectories.sizes["trajectory"]
 
     if (refl_indices == 0).all():
@@ -77,6 +143,22 @@ def calc_refl_fields(trajectories, refl_indices, refl_per_traj,
 
     # Select traj_field values only for the reflected indices.
     refl_field = select_events(traj_field, refl_indices)
+
+    # Undo the mirror of the periodic extension, so that what is summed below
+    # is the physical field rather than the unfolded one. See the note in the
+    # docstring. Only Ez flips, which is why this is invisible at normal
+    # detection and in the cross-polarized channel.
+    if unfolds:
+        # direction event n-1 is the one the packet rides into exit event n
+        kz = select_events(
+            trajectories["direction"].sel(component="z", drop=True)
+            .shift(event=1), refl_indices)
+        # a reflected trajectory leaves through the front surface, so its
+        # physical kz is negative; whatever sign the stored kz has is the
+        # mirror that has to be undone
+        sign = (-np.sign(np.real(kz))).fillna(1.)
+        refl_field = refl_field * xr.where(
+            refl_field.coords["component"] == "z", sign, 1.)
 
     # Add reflected fields from all trajectories.
     tot_field = refl_field.sum("trajectory")
@@ -102,7 +184,7 @@ def calc_refl_fields(trajectories, refl_indices, refl_per_traj,
         return refl_fields, refl_intensity_tot
 
 
-def calc_refl_co_cross_fields(trajectories, refl_indices, refl_per_traj,
+def calc_refl_co_cross_fields(sim, refl_indices, refl_per_traj,
                               det_theta):
     '''
     Goniometer detector size should already be taken account
@@ -115,10 +197,15 @@ def calc_refl_co_cross_fields(trajectories, refl_indices, refl_per_traj,
     this approximation is reasonable. The alternative would be to keep track
     of the actual exit theta of each trajectory, using the direction property.
 
+    The mirror fold that calc_refl_fields applies to a film matters more here
+    than anywhere else, because the co-polarized channel below is built from Ez
+    as well as Ex, so an unfolded film trajectory would contribute with the
+    wrong sign at every det_theta except zero.
+
     '''
 
     (tot_field, refl_field, refl_intensity) = \
-        calc_refl_fields(trajectories, refl_indices, refl_per_traj,
+        calc_refl_fields(sim, refl_indices, refl_per_traj,
                          components=True)
 
     if isinstance(det_theta, sc.Quantity):
