@@ -511,8 +511,7 @@ def test_field_reflectance_mc():
     refl_indices = refl_trans_result[0]
     refl_per_traj = refl_trans_result[5]
 
-    refl_fields, _ = detp.calc_refl_fields(trajectories, refl_indices,
-                                           refl_per_traj)
+    refl_fields, _ = detp.calc_refl_fields(sim, refl_indices, refl_per_traj)
 
     # These values changed when the per-event rotations in Simulation.scatter()
     # were composed as M_n = M_(n-1).R_n instead of k_n = R_n.k_(n-1); see
@@ -521,7 +520,12 @@ def test_field_reflectance_mc():
     # fluctuates by a factor of a few from run to run (see the averaging
     # section of fields_montecarlo_tutorial.ipynb), so this pins a noisy
     # quantity and is a change detector rather than a physical check.
-    refl_fields_expected = 0.1658499030784423
+    # refl_fields_expected moved from 0.1658499030784423 when
+    # calc_refl_fields() started folding the mirror parity of the film's
+    # periodic extension out of the exit field. refl_intensity_expected did
+    # not, and cannot: it comes from the trajectory weights, which the fold
+    # does not touch.
+    refl_fields_expected = 0.16681458690789083
     refl_intensity_expected = 0.44778955600777637
 
     assert_allclose(refl_fields, refl_fields_expected)
@@ -581,7 +585,7 @@ def test_field_co_cross_mc():
         refl_per_traj = refl_trans_result[5]
 
         # calculate reflectance contribution from each polarization component
-        refl.append(detp.calc_refl_co_cross_fields(trajectories, refl_indices,
+        refl.append(detp.calc_refl_co_cross_fields(sim, refl_indices,
                                                    refl_per_traj, det_theta))
 
     refl_intensity = xr.concat(refl_intensity, dim=sc.Coord.WAVELEN)
@@ -594,23 +598,48 @@ def test_field_co_cross_mc():
                   0.47589597330875494, 0.4242056307724098, 0.38519664732049047,
                   0.3808001264718082]
 
-    R_field_expected = [0.7352065272670418, 0.19521026993873042, 0.316631287409246, 1.5694643672046518,
-                        0.8337033514858543, 0.5730411692505752,
-                        0.32100132970971157, 0.5553568016404844,
-                        0.29390489579216905, 1.257053797573928,
-                        0.17820523266888136, 0.22472063608861625,
-                        0.3846210287872522, 0.9234891547558143,
-                        0.23423198108232926, 0.3616693329932167,
-                        1.2570053143698594]
+    # R_field_expected and R_co_expected moved when calc_refl_fields() started
+    # folding the mirror parity of the film's periodic extension out of the
+    # exit field (see test_unfold_parity_matches_exit_direction). R_expected
+    # and R_cross_expected did not, and cannot: the fold is unitary on each
+    # trajectory, so it leaves the incoherent reflectance alone, and it flips
+    # only Ez, so it leaves the cross-polarized channel alone. R_cross_expected
+    # below is bit-for-bit the pre-fix array.
+    R_field_expected = [0.5718009148063966,
+                        0.22754209689227786,
+                        0.3536417564080713,
+                        1.0360171110051757,
+                        0.9162754572899839,
+                        0.5882795983782244,
+                        0.3604270515577531,
+                        0.6548648906922379,
+                        0.2934298605408126,
+                        1.2478285842624024,
+                        0.15036630949930047,
+                        0.21947524412973232,
+                        0.44620423564729095,
+                        0.9159884588703395,
+                        0.18408318779627367,
+                        0.2922549620736157,
+                        1.2527017021589506]
 
-    R_co_expected = [0.025764286295749162, 0.014883538291596258, 0.14525434560033781,
-                     0.2759166924307205, 0.5946929643388226,
-                     0.4066517039607467, 0.19128937912745025,
-                     0.03457092352652915, 0.031206513524403474,
-                     0.9696352490634595, 0.05312098293543934,
-                     0.1563747098234425, 0.0938330746758567,
-                     0.7021014122818408, 0.06611590332601121,
-                     0.11641426410285208, 1.0]
+    R_co_expected = [0.016678900644332962,
+                     0.023053117876098445,
+                     0.136654762473021,
+                     0.31999740605831395,
+                     0.5585668142975253,
+                     0.3750045622196177,
+                     0.18360895210784198,
+                     0.07361102330297097,
+                     0.03981743707675234,
+                     0.9509873977037333,
+                     0.04874200132788767,
+                     0.1664107061531982,
+                     0.10093579862254448,
+                     0.7684693312042828,
+                     0.06626750400239706,
+                     0.13684214195070152,
+                     1.0]
 
     R_cross_expected = [0.8814785435249276, 0.1946572365571307, 0.1391009441343126, 1.0,
                         0.03632785349120887, 0.1375388200146279,
