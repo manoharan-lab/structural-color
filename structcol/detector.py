@@ -630,10 +630,10 @@ def fold_trajectories(trajectories, thickness, z_low=0.):
     # A position in an even tile t comes back to the physical field
     # by a translation along z through
     # t whole film thicknesses. An odd tile needs a reflection instead, since
-    # crossing an odd number of mirrors composes to reflection: 
+    # crossing an odd number of mirrors composes to reflection:
     # it is the reflection
     # in the plane z = z_low + (t + 1)/2*length, which is a tile boundary
-    # because (t + 1)/2 is an integer whenever t is odd. 
+    # because (t + 1)/2 is an integer whenever t is odd.
     folded["position"].loc[dict(component="z")] = xr.where(
         odd, (tile + 1)*length + 2*z_low - z, z - tile*length)
     folded["direction"].loc[dict(component="z")] = xr.where(
