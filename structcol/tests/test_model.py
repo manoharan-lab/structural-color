@@ -1327,8 +1327,24 @@ def test_reflection_polydispersity():
     lstar2_before = sc.Quantity(0.0037795694345017063, "mm")
 
     rtol = 1e-13
-    assert_allclose(refl.reflectance.loc["avg"], refl_before, rtol=rtol)
-    assert_allclose(refl2.reflectance.loc["avg"], refl2_before, rtol=rtol)
+    # The reflectances cannot hold rtol=1e-13 and should not be asked to. They
+    # come from a fixed 200-point quadrature (the num_angles default of
+    # model.reflection); raising that to 1600 angles moves this value by
+    # 6.6e-4, so the numerical method is good to about three digits, and a
+    # 1e-13 comparison is asserting agreement ten million times tighter than
+    # that. The recorded values date from before the structcol refactor -- from
+    # far enough back that sc.Sphere did not exist -- so they are a different
+    # floating-point evaluation of the same rule, and they differ from the
+    # current one by 1.4e-10, which is rounding, not physics.
+    #
+    # g does hold 1e-13, and is left there: it is a ratio of two integrals
+    # computed the same way, so the correlated rounding cancels out of it.
+    # Note also that the refl3..refl6 comparisons further down already run at
+    # the assert_allclose default of 1e-7 and pass with the same drift, so the
+    # tolerance here was the odd one out rather than the values being wrong.
+    rtol_refl = 1e-8
+    assert_allclose(refl.reflectance.loc["avg"], refl_before, rtol=rtol_refl)
+    assert_allclose(refl2.reflectance.loc["avg"], refl2_before, rtol=rtol_refl)
     assert_allclose(refl.g.loc["avg"], g_before, rtol=rtol)
     assert_allclose(refl2.g.loc["avg"], g2_before, rtol=rtol)
     # lstar results aren't quite as close

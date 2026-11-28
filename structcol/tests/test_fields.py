@@ -511,8 +511,7 @@ def test_field_reflectance_mc():
     refl_indices = refl_trans_result[0]
     refl_per_traj = refl_trans_result[5]
 
-    refl_fields, _ = detp.calc_refl_fields(trajectories, refl_indices,
-                                           refl_per_traj)
+    refl_fields, _ = detp.calc_refl_fields(sim, refl_indices, refl_per_traj)
 
     # These values changed when the per-event rotations in Simulation.scatter()
     # were composed as M_n = M_(n-1).R_n instead of k_n = R_n.k_(n-1); see
@@ -521,7 +520,12 @@ def test_field_reflectance_mc():
     # fluctuates by a factor of a few from run to run (see the averaging
     # section of fields_montecarlo_tutorial.ipynb), so this pins a noisy
     # quantity and is a change detector rather than a physical check.
-    refl_fields_expected = 0.1658499030784423
+    # refl_fields_expected moved from 0.1658499030784423 when
+    # calc_refl_fields() started folding the mirror parity of the film's
+    # periodic extension out of the exit field. refl_intensity_expected did
+    # not, and cannot: it comes from the trajectory weights, which the fold
+    # does not touch.
+    refl_fields_expected = 0.16681458690789083
     refl_intensity_expected = 0.44778955600777637
 
     assert_allclose(refl_fields, refl_fields_expected)
@@ -581,7 +585,7 @@ def test_field_co_cross_mc():
         refl_per_traj = refl_trans_result[5]
 
         # calculate reflectance contribution from each polarization component
-        refl.append(detp.calc_refl_co_cross_fields(trajectories, refl_indices,
+        refl.append(detp.calc_refl_co_cross_fields(sim, refl_indices,
                                                    refl_per_traj, det_theta))
 
     refl_intensity = xr.concat(refl_intensity, dim=sc.Coord.WAVELEN)
@@ -594,23 +598,48 @@ def test_field_co_cross_mc():
                   0.47589597330875494, 0.4242056307724098, 0.38519664732049047,
                   0.3808001264718082]
 
-    R_field_expected = [0.7352065272670418, 0.19521026993873042, 0.316631287409246, 1.5694643672046518,
-                        0.8337033514858543, 0.5730411692505752,
-                        0.32100132970971157, 0.5553568016404844,
-                        0.29390489579216905, 1.257053797573928,
-                        0.17820523266888136, 0.22472063608861625,
-                        0.3846210287872522, 0.9234891547558143,
-                        0.23423198108232926, 0.3616693329932167,
-                        1.2570053143698594]
+    # R_field_expected and R_co_expected moved when calc_refl_fields() started
+    # folding the mirror parity of the film's periodic extension out of the
+    # exit field (see test_unfold_parity_matches_exit_direction). R_expected
+    # and R_cross_expected did not, and cannot: the fold is unitary on each
+    # trajectory, so it leaves the incoherent reflectance alone, and it flips
+    # only Ez, so it leaves the cross-polarized channel alone. R_cross_expected
+    # below is bit-for-bit the pre-fix array.
+    R_field_expected = [0.5718009148063966,
+                        0.22754209689227786,
+                        0.3536417564080713,
+                        1.0360171110051757,
+                        0.9162754572899839,
+                        0.5882795983782244,
+                        0.3604270515577531,
+                        0.6548648906922379,
+                        0.2934298605408126,
+                        1.2478285842624024,
+                        0.15036630949930047,
+                        0.21947524412973232,
+                        0.44620423564729095,
+                        0.9159884588703395,
+                        0.18408318779627367,
+                        0.2922549620736157,
+                        1.2527017021589506]
 
-    R_co_expected = [0.025764286295749162, 0.014883538291596258, 0.14525434560033781,
-                     0.2759166924307205, 0.5946929643388226,
-                     0.4066517039607467, 0.19128937912745025,
-                     0.03457092352652915, 0.031206513524403474,
-                     0.9696352490634595, 0.05312098293543934,
-                     0.1563747098234425, 0.0938330746758567,
-                     0.7021014122818408, 0.06611590332601121,
-                     0.11641426410285208, 1.0]
+    R_co_expected = [0.016678900644332962,
+                     0.023053117876098445,
+                     0.136654762473021,
+                     0.31999740605831395,
+                     0.5585668142975253,
+                     0.3750045622196177,
+                     0.18360895210784198,
+                     0.07361102330297097,
+                     0.03981743707675234,
+                     0.9509873977037333,
+                     0.04874200132788767,
+                     0.1664107061531982,
+                     0.10093579862254448,
+                     0.7684693312042828,
+                     0.06626750400239706,
+                     0.13684214195070152,
+                     1.0]
 
     R_cross_expected = [0.8814785435249276, 0.1946572365571307, 0.1391009441343126, 1.0,
                         0.03632785349120887, 0.1375388200146279,
@@ -696,3 +725,291 @@ def test_fields_intensity_matches_no_fields():
             f"{with_fields.mean():.5f} vs without {without.mean():.5f}, "
             f"difference {difference:+.5f} +- {error:.5f} "
             f"({difference/error:+.1f} sigma)")
+
+
+# ---------------------------------------------------------------------------
+# The mirror parity of the film's periodic extension.
+#
+# find_exits() does not reflect an internally reflected packet; it unfolds the
+# trajectory into a periodic extension of the film and lets the packet travel
+# straight on into the next tile. The map back to the physical film is one
+# mirror reflection in z per boundary crossed. That map is an isometry, so
+# every scalar built from the geometry is exactly right and the direction-only
+# model needs no correction. But it is an *improper* isometry, so the stored
+# field, a polar vector, has the wrong sign on its z component in a tile of odd
+# parity, and has to be mapped back before it is combined with anything in
+# laboratory coordinates.
+# ---------------------------------------------------------------------------
+
+def _parity_from_positions(traj, thickness):
+    """
+    Tile of the periodic extension the packet travels in on the way into each
+    event, counted from the positions.
+
+    Written out here rather than imported, so that the tests below check the
+    sign(kz) rule the model actually uses against an independent route to the
+    same quantity instead of re-running the same code. The tests assume
+    z_low = 0, which _film_with_tir() sets.
+
+    The shift is what makes this the tile the packet is travelling *in* rather
+    than the one it has just entered: event n rides the segment from position
+    n-1 to position n, and the boundary is crossed on that segment.
+    """
+    z = traj["position"].sel(component="z", drop=True)
+    return np.floor(z/thickness.to_preferred().magnitude).shift(event=1)
+
+
+def _film_with_tir(seed=17, ntrajectories=800, nevents=60):
+    """A film simulation in which a good fraction of trajectories are TIR'd."""
+    wavelength = sc.Quantity('600.0 nm')
+    thickness = sc.Quantity('50 um')
+    model = _polystyrene_model()
+
+    sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+                        fields=True, rng=np.random.default_rng(seed))
+    sim.run()
+    extra = det.calc_refl_trans(sim, thickness, return_extra=True)
+    parity = _parity_from_positions(sim.traj, thickness)
+    return sim, thickness, extra, parity
+
+
+def test_unfold_parity_matches_exit_direction():
+    """
+    The sign(kz) rule the model folds by must agree with the parity counted
+    from the positions.
+
+    calc_refl_fields() does not count tiles. It uses the fact that a reflected
+    trajectory physically leaves through the top of the film, so its physical
+    kz is negative, and a transmitted one leaves through the bottom, so its
+    physical kz is positive; since physical kz is (-1)**parity times the stored
+    kz, the sign of the stored kz *is* the mirror to undo. That needs neither
+    the thickness nor z_low.
+
+    This checks the two routes against each other. They agree for every single
+    trajectory. It also pins the off-by-one: using the tile the packet lands in
+    rather than the one it travels in gets this right only for the few percent
+    that never crossed a boundary.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    refl_indices, trans_indices = extra[0], extra[1]
+
+    kz = (sim.traj["direction"].sel(component="z", drop=True)
+          .squeeze().transpose("event", "trajectory").to_numpy())
+    par = parity.squeeze().transpose("event", "trajectory").to_numpy()
+
+    for indices, name, sign_wanted in ((refl_indices, "reflected", -1),
+                                       (trans_indices, "transmitted", +1)):
+        i = indices.squeeze().to_numpy().astype(int)
+        exited = i > 0
+        assert exited.sum() > 100, f"too few {name} trajectories to test"
+
+        traj = np.arange(i.size)[exited]
+        # direction event i-1 is the one the packet rides into exit event i
+        kz_exit = kz[i[exited] - 1, traj]
+        # +1 in an even tile, -1 in an odd one
+        flip = 1 - 2*(par[i[exited], traj] % 2)
+
+        physical = flip*kz_exit
+        assert np.all(np.sign(physical) == sign_wanted), (
+            f"{(np.sign(physical) != sign_wanted).sum()} of {exited.sum()} "
+            f"{name} trajectories have the wrong physical exit direction")
+
+
+def test_parity_correction_folds_the_exit_field():
+    """
+    calc_refl_fields() with a parity must sum exactly the folded fields.
+
+    Reconstructing the physical exit field independently -- select the field at
+    the exit event and negate its z component where the parity is odd -- must
+    reproduce the total field the function returns. This pins the plumbing: the
+    right event index, the right component, and the fold applied before the
+    coherent sum rather than after it.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    refl_indices, refl_per_traj = extra[0], extra[5]
+
+    ntraj = sim.traj.sizes["trajectory"]
+    field = sc.select_events(np.sqrt(refl_per_traj*ntraj)*sim.traj.fields,
+                             refl_indices)
+    flip = 1 - 2*(sc.select_events(parity, refl_indices) % 2)
+    expected = (field*xr.where(field.coords["component"] == "z", flip, 1.)
+                ).sum("trajectory")
+
+    tot_field, _, _ = detp.calc_refl_fields(sim, refl_indices, refl_per_traj,
+                                            components=True)
+
+    assert_allclose(tot_field.to_numpy(), expected.to_numpy(), atol=1e-13)
+
+    # and the correction is not vacuous on this sample
+    odd = (sc.select_events(parity, refl_indices) % 2 == 1)
+    assert odd.sum().item() > 50, "no odd-parity trajectories to correct"
+
+
+def test_parity_preserves_invariants():
+    """
+    The fold flips only Ez, so three things must not move at all.
+
+    The mirror is a unitary operation on each trajectory's field, so it cannot
+    change any per-trajectory magnitude: the incoherent reflectance, which sums
+    |E|**2 before summing over trajectories, is untouched. And because only the
+    z component flips, the cross-polarized channel is untouched at every
+    detection angle, and the co-polarized channel is untouched at normal
+    detection. This is exactly why the bug stayed hidden, and it is a sharp
+    regression guard.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    refl_indices, refl_per_traj = extra[0], extra[5]
+
+    unfolded = dict(sim=sim.traj, refl_indices=refl_indices,
+                    refl_per_traj=refl_per_traj)
+    folded = dict(sim=sim, refl_indices=refl_indices,
+                  refl_per_traj=refl_per_traj)
+
+    _, incoherent_before = detp.calc_refl_fields(**unfolded)
+    _, incoherent_after = detp.calc_refl_fields(**folded)
+    assert_allclose(incoherent_after.to_numpy(), incoherent_before.to_numpy(),
+                    atol=0, rtol=0)
+
+    for det_theta in (0, 10, 30, 45, 60):
+        angle = sc.Quantity(det_theta, 'deg')
+        before = detp.calc_refl_co_cross_fields(**unfolded, det_theta=angle)
+        after = detp.calc_refl_co_cross_fields(**folded, det_theta=angle)
+
+        assert_allclose(after["cross"].to_numpy(), before["cross"].to_numpy(),
+                        atol=1e-13,
+                        err_msg=f"cross channel moved at {det_theta} deg")
+        if det_theta == 0:
+            assert_allclose(after["co"].to_numpy(), before["co"].to_numpy(),
+                            atol=1e-13,
+                            err_msg="co channel moved at normal detection")
+        else:
+            assert not np.allclose(after["co"].to_numpy(),
+                                   before["co"].to_numpy()), (
+                f"co channel did not move at {det_theta} deg, but Ez "
+                "contributes there")
+
+
+def test_fold_trajectories_maps_into_the_film():
+    """
+    Folding must put every position back inside the film.
+
+    fold_trajectories() replaces shift_traj_tir(), which negated z instead of
+    folding it and so did not satisfy this for any tile beyond the first.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    folded = det.fold_trajectories(sim.traj, thickness)
+
+    z = folded["position"].sel(component="z", drop=True)
+    limit = thickness.to_preferred().magnitude
+    assert float(z.min()) >= -1e-9
+    assert float(z.max()) <= limit + 1e-9
+
+    # and the unfolded original really did leave the film, or this proves
+    # nothing
+    z_unfolded = sim.traj["position"].sel(component="z", drop=True)
+    assert float(z_unfolded.min()) < -1e-9
+    assert float(z_unfolded.max()) > limit + 1e-9
+
+
+def test_fold_trajectories_is_identity_inside_the_film():
+    """Events that never left the first tile must come back untouched."""
+    sim, thickness, extra, parity = _film_with_tir()
+    folded = det.fold_trajectories(sim.traj, thickness)
+
+    z = sim.traj["position"].sel(component="z", drop=True)
+    inside = np.floor(z/thickness.to_preferred().magnitude) == 0
+    assert inside.sum().item() > 1000
+
+    for name in ("position", "direction", "fields"):
+        before = sim.traj[name].sel(component="z", drop=True).where(inside)
+        after = folded[name].sel(component="z", drop=True).where(inside)
+        if name == "fields":
+            # the field at event n carries the parity of event n-1
+            keep = inside.shift(event=1, fill_value=False)
+            before = sim.traj[name].sel(component="z", drop=True).where(keep)
+            after = folded[name].sel(component="z", drop=True).where(keep)
+        assert_allclose(np.nan_to_num(after.to_numpy()),
+                        np.nan_to_num(before.to_numpy()), atol=1e-15,
+                        err_msg=f"{name} changed inside the film")
+
+
+def test_fold_trajectories_keeps_the_field_transverse():
+    """
+    The fold must move the field and the direction together.
+
+    The field at event n is transverse to direction event n-1, and both carry
+    the same tile parity, so folding must preserve E . k exactly. If the two
+    were folded with parities that differ by one, this breaks immediately.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    folded = det.fold_trajectories(sim.traj, thickness)
+
+    dot = xr.dot(folded["direction"].shift(event=1, fill_value=0),
+                 folded["fields"].sel(event=slice(1, None)), dim="component")
+    assert_allclose(np.abs(dot).max().item(), 0., atol=1e-13)
+
+
+def test_fold_trajectories_does_not_modify_its_input():
+    """
+    shift_traj_tir() wrote its result back into the caller's trajectory, so
+    every later calculation -- including a second calc_refl_trans and the
+    fields -- silently used corrupted data. The replacement must not.
+    """
+    sim, thickness, extra, parity = _film_with_tir()
+    before = sim.traj.copy(deep=True)
+
+    det.fold_trajectories(sim.traj, thickness)
+    xr.testing.assert_identical(sim.traj, before)
+
+    # and the same for a full detector run, which is where it used to happen
+    det.calc_refl_trans(sim, thickness, detector=True,
+                        det_theta=sc.Quantity('16 deg'),
+                        det_len=sc.Quantity('2.3 cm'),
+                        det_dist=sc.Quantity('13.1 cm'),
+                        return_extra=True)
+    xr.testing.assert_identical(sim.traj, before)
+
+
+def test_sphere_fields_are_not_folded():
+    """
+    The fold is applied for a film and must not be applied for a sphere.
+
+    The sphere geometry does not unfold, so its stored trajectory is already
+    the physical one. The sign(kz) rule the film uses would be actively wrong
+    here: refraction at the curved boundary can flip the sign of kz relative to
+    the stored direction, so a few percent of reflected trajectories leave with
+    a positive stored kz and no mirror to undo. Passing the Simulation must
+    therefore give the same answer as passing the bare trajectory Dataset.
+    """
+    wavelength = sc.Quantity('600.0 nm')
+    diameter = sc.Quantity('10 um')
+    model = _polystyrene_model()
+
+    sim = mc.Simulation(model, wavelength, 60, 500, 'sphere', fields=True,
+                        sample_diameter=diameter,
+                        rng=np.random.default_rng(0))
+    sim.run()
+    extra = det.calc_refl_trans(sim, diameter, return_extra=True)
+    refl_indices, refl_per_traj = extra[0], extra[5]
+
+    assert (refl_indices > 0).sum().item() > 50
+
+    # the rule would flip some of these if it were applied, so this is not a
+    # vacuous comparison
+    kz = sc.select_events(sim.traj["direction"].sel(component="z", drop=True)
+                          .shift(event=1), refl_indices)
+    would_flip = (np.real(kz) > 0) & (refl_indices > 0)
+    assert would_flip.sum().item() > 0, (
+        "no reflected sphere trajectory has positive stored kz, so this test "
+        "cannot tell whether the fold was applied")
+
+    # compare against the sum built by hand with no fold at all, so that this
+    # does not depend on how the film/sphere decision is made internally
+    ntraj = sim.traj.sizes["trajectory"]
+    field = sc.select_events(np.sqrt(refl_per_traj*ntraj)*sim.traj.fields,
+                             refl_indices)
+    expected = field.sum("trajectory")
+
+    tot_field, _, _ = detp.calc_refl_fields(sim, refl_indices, refl_per_traj,
+                                            components=True)
+    assert_allclose(tot_field.to_numpy(), expected.to_numpy(), atol=1e-13)

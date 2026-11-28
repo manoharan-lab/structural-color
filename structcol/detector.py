@@ -582,6 +582,75 @@ def detect_correct(indices, trajectories, weights, n_before, n_after, boundary,
     return filtered_weights
 
 
+def fold_trajectories(trajectories, thickness, z_low=0.):
+    """
+    Map an unfolded film trajectory back into the physical film.
+
+    find_exits() tiles the film in z and lets an internally reflected packet
+    travel straight on into the next tile rather than reflecting it. This
+    reverses that: positions are folded back into [z_low, thickness], and the z
+    components of the direction and of the field are negated in tiles of odd
+    parity. x and y are untouched, since the mirror is in z only.
+
+    Returns a new Dataset. The input is not modified -- which matters, because
+    the caller usually goes on to use the unfolded trajectory for something
+    else.
+
+    Parameters
+    ----------
+    trajectories : `xr.Dataset` (dims=..., component, event, trajectory)
+        Trajectories from a `sc.Simulation` object, film geometry
+    thickness : float or `sc.Quantity`
+        Thickness of the film
+    z_low : float or `sc.Quantity`
+        Position of the front surface
+
+    Returns
+    -------
+    `xr.Dataset`
+        Same variables as the input, in physical coordinates
+
+    """
+    if isinstance(thickness, sc.Quantity):
+        thickness = thickness.to_preferred().magnitude
+    if isinstance(z_low, sc.Quantity):
+        z_low = z_low.to_preferred().magnitude
+    length = thickness - z_low
+
+    # which tile of the periodic extension each position lies in; the same
+    # expression find_exits() uses to detect boundary crossings
+    z = trajectories["position"].sel(component="z", drop=True)
+    tile = np.floor((z - z_low)/length)
+    odd = (tile % 2) == 1
+
+    folded = trajectories.copy(deep=True)
+    # Everything here acts along z alone; x and y are untouched, because the
+    # boundaries the packet is folded across are planes of constant z.
+    #
+    # A position in an even tile t comes back to the physical field
+    # by a translation along z through
+    # t whole film thicknesses. An odd tile needs a reflection instead, since
+    # crossing an odd number of mirrors composes to reflection:
+    # it is the reflection
+    # in the plane z = z_low + (t + 1)/2*length, which is a tile boundary
+    # because (t + 1)/2 is an integer whenever t is odd.
+    folded["position"].loc[dict(component="z")] = xr.where(
+        odd, (tile + 1)*length + 2*z_low - z, z - tile*length)
+    folded["direction"].loc[dict(component="z")] = xr.where(
+        odd, -1., 1.)*trajectories["direction"].sel(component="z", drop=True)
+
+    if "fields" in trajectories:
+        # The field at event n rides the segment from position n-1 to
+        # position n, so it carries the parity of position n-1, not n. The
+        # direction at event n-1 carries that same parity, which is what keeps
+        # the folded field transverse to the folded direction.
+        odd_field = (tile.shift(event=1) % 2) == 1
+        folded["fields"].loc[dict(component="z")] = xr.where(
+            odd_field, -1., 1.)*trajectories["fields"].sel(component="z",
+                                                           drop=True)
+    return folded
+
+
 def find_exits(n_sample, n_medium, thickness, z_low, boundary, trajectories):
     """
     Find booleans describing valid exits for each event and trajectory. Value
@@ -1506,57 +1575,6 @@ def calc_indices_detected(indices, trajectories, det_theta, det_len, det_dist,
     return indices_detected
 
 
-def select_tir_traj(inarray, events):
-    """
-    selects a given value (inarray) for all trajectories,
-    replacing that value with the negative of the previous one
-    for TIR'd trajectories
-
-    intended to work only for films
-    """
-    nevents = inarray.sizes["event"]
-
-    ev = events.where(events > 0, drop=True)
-    outarray = xr.zeros_like(inarray)
-    outarray.loc[dict(event=ev, **ev.coords)] = \
-        inarray.loc[dict(event=ev, **ev.coords)]
-    outarray.loc[dict(event=0)] = inarray.loc[dict(event=0)]
-    # logic for negating TIR events below is buggy. Idea is to flip the sign of
-    # the z component for both the direction and position, but only after TIR
-    # events. As written, though, the code flips the signs of all the
-    # directions and all positions after event 2, even if no TIR.
-    for i in range(1, nevents):
-        nonzero = outarray[..., i-1, :] != 0
-        outarray.loc[dict(event=i)] = xr.where(nonzero,
-                                               -inarray.sel(event=i),
-                                               outarray.sel(event=i))
-
-        # Find where still zeros and replace those with inarray.
-        zero = outarray[..., i, :] == 0
-        outarray.loc[dict(event=i)] = xr.where(zero,
-                                               inarray.sel(event=i),
-                                               outarray.sel(event=i))
-
-    return outarray
-
-
-def shift_traj_tir(traj, tir_indices):
-    """
-    Change the z-position and z-direction for all TIR trajectories to be
-    the TIR direction, and keep same for all other trajectories
-    """
-    # Select kz and z0 for all trajectories,
-    # changing them for TIR events to be the negative of the previous event
-    kz_incl_tir_refl = select_tir_traj(traj["direction"].sel(component="z"),
-                                       tir_indices)
-    z0_incl_tir_refl = select_tir_traj(traj["position"].sel(component="z"),
-                                       tir_indices)
-
-    # Set the kz and z0 in the trajectories object
-    traj["position"].loc[dict(component="z")] = z0_incl_tir_refl
-    traj["direction"].loc[dict(component="z")] = kz_incl_tir_refl
-
-
 def calc_refl_trans(sim,
                     thickness,
                     z_low=0,
@@ -1678,14 +1696,25 @@ def calc_refl_trans(sim,
 
         Returns if return_extra is True
         -------------------------------
-        (refl_indices, trans_indices, stuck_indices, tir_indices,
-         inc_refl_detected/ntraj, refl_weights_pass/ntraj,
-         trans_weights_pass/ntraj, trans_frac, refl_frac,
-         refl_fresnel/ntraj, trans_fresnel/ntraj,
-         reflectance, transmittance,
-         normal_vec_refl, normal_vec_trans
-            These variables can be used to do various extra calculations using
-            the trajectories
+        A tuple, indexed as follows. Callers index it positionally, so the
+        order matters; it is listed with indices for that reason.
+
+          0  refl_indices             8  trans_per_traj
+          1  trans_indices            9  trans_frac
+          2  stuck_indices           10  refl_frac
+          3  tir_indices             11  refl_fresnel/ntraj
+          4  inc_refl_detected/ntraj 12  trans_fresnel/ntraj
+          5  refl_weights_pass/ntraj 13  reflectance
+          6  trans_weights_pass/ntraj 14 transmittance
+          7  refl_per_traj           15  normal_vec_refl
+                                     16  normal_vec_trans
+
+        These variables can be used to do various extra calculations using
+        the trajectories.
+
+        The fields of a film simulation are folded back out of the periodic
+        extension by `detector_polarization_phase.calc_refl_fields`, which
+        needs no extra input from here.
 
     Note
     ----
@@ -1731,8 +1760,15 @@ def calc_refl_trans(sim,
     # Correct indices to account for detector.
     # TODO make this work for trans_indices as well
     if detector:
-        shift_traj_tir(sim.traj, exits["tir"])
-        refl_indices = calc_indices_detected(exits["refl"], sim.traj,
+        # The detector needs the physical exit position and direction, not the
+        # unfolded ones. This used to be done by shift_traj_tir(), which wrote
+        # the result back into sim.traj -- corrupting the caller's trajectory
+        # for every later calculation, including the fields -- and whose own
+        # comment admitted it flipped every event after the second whether or
+        # not the trajectory had been internally reflected. fold_trajectories()
+        # returns a copy and folds every tile correctly.
+        traj_physical = fold_trajectories(sim.traj, thickness, z_low)
+        refl_indices = calc_indices_detected(exits["refl"], traj_physical,
                                              det_theta, det_len, det_dist,
                                              n_samp, n_med,
                                              plot_detector)
