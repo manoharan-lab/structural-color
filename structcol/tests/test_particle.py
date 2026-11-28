@@ -66,7 +66,9 @@ class TestParticle():
         radius = sc.Quantity(150, 'nm')
 
         # test that both index and radius must be specified:
-        with pytest.raises(KeyError):
+        # A missing argument raises TypeError in pint >= 0.26 (KeyError in
+        # earlier versions, from pint's argument checking)
+        with pytest.raises((KeyError, TypeError)):
             my_sphere = sc.Sphere(sc.index.polystyrene)
         with pytest.raises(DimensionalityError):
             my_sphere = sc.Sphere(sc.index.polystyrene, 0.15)
