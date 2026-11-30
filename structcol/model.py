@@ -136,7 +136,7 @@ class FormStructureModel(Model):
             Azimuthal angles phi (in radians if not specified as a Quantity)
         **ff_kwargs :
             Keyword arguments to pass to `form_factor()` method. Includes
-            incident_vector. See `Sphere.form_factor()` and
+            polarization. See `Sphere.form_factor()` and
             `SphereDistribution.form_factor()` for descriptions.
 
         Returns
@@ -144,9 +144,8 @@ class FormStructureModel(Model):
         `xr.DataArray` :
             Components of the differential scattering cross section as a
             function of wavelength, angle, and other parameters. The components
-            are the parallel, perpendicular, and average values for the
-            scattering-plane basis and the x-, y-, and average for the
-            cartesian basis.
+            are the parallel and perpendicular channels and their sum
+            ("total").
 
         """
         wavelen, thetas, phis = sc._parse_input_coords(wavelen, thetas, phis)
@@ -157,8 +156,10 @@ class FormStructureModel(Model):
 
         # calculate form factor
         if self.form_factor is None:
-            # set form factor to 1 (will broadcast with structure factor)
-            ff = xr.DataArray([1, 1], coords={sc.Coord.POL: ["par", "perp"]})
+            # set form factor to 1, split equally between the two channels as
+            # unpolarized light (will broadcast with structure factor)
+            ff = xr.DataArray([0.5, 0.5],
+                              coords={sc.Coord.POL: ["par", "perp"]})
         else:
             ff = self.form_factor(wavelen, thetas, self.index_external, phis,
                                   **ff_kwargs)
@@ -176,10 +177,11 @@ class FormStructureModel(Model):
         k = sc.wavevector(n_ext)
         diff_cscat = diff_cscat/np.abs(k)**2
 
-        # calculate average and add to the dataarray
-        diff_cscat_avg = diff_cscat.sum(sc.Coord.POL)/2
-        diff_cscat_avg.coords[sc.Coord.POL] = "avg"
-        diff_cscat = xr.concat([diff_cscat, diff_cscat_avg], dim=sc.Coord.POL)
+        # calculate total and add to the dataarray
+        diff_cscat_total = diff_cscat.sum(sc.Coord.POL)
+        diff_cscat_total.coords[sc.Coord.POL] = "total"
+        diff_cscat = xr.concat([diff_cscat, diff_cscat_total],
+                               dim=sc.Coord.POL)
 
         if sc.Coord.THETA not in diff_cscat.coords:
             diff_cscat = diff_cscat.assign_coords({sc.Coord.THETA: thetas})
@@ -212,9 +214,7 @@ class FormStructureModel(Model):
         Returns
         -------
         `xr.DataArray` :
-            parallel, and perpendicular, and total scattering cross-sections
-            (or co-polarized, cross-polarized, and total cross-sections in
-            cartesian coordinates)
+            scattering cross-section
 
         """
         cscat = _integrate_intensity(diff_cscat)
@@ -241,11 +241,11 @@ class FormStructureModel(Model):
         Notes
         -----
         The phase function is the differential scattering cross-section
-        (averaged over both components) divided by the total cross section.
+        (summed over both components) divided by the scattering cross section.
 
         """
-        cscat_total = self.scattering_cross_section(diff_cscat).loc["avg"]
-        return diff_cscat.loc["avg"] / cscat_total
+        cscat_total = self.scattering_cross_section(diff_cscat)
+        return diff_cscat.loc["total"] / cscat_total
 
     @property
     def number_density(self):
@@ -390,7 +390,6 @@ class PolydisperseHardSpheres(FormStructureModel):
         conc = xr.DataArray(conc,
                             coords={sc.Coord.SPECIES: range(len(conc))})
 
-        # TODO make cartesian work for polydisperse
         if (np.any(np.abs(k.imag) > 0)
             and (len(self.sphere_dist.spheres) > 1)):
             # do concentration-average over components
@@ -502,8 +501,7 @@ def reflection(model, wavelen,
     Returns
     -------
     `xr.Dataset`: containing the following DataArrays, all as a function of
-        input wavelengths, volume fractions, and of polarization: parallel
-        ("par"), perpendicular ("perp"), and unpolarized ("avg"):
+        input wavelengths and volume fractions for unpolarized light:
         - "reflectance": fraction of light reflected
         - "g": asymmetry parameter
         - "lstar": transport length
@@ -608,15 +606,15 @@ def reflection(model, wavelen,
 
     # calculate the differential cross section in the detected range of angles
     # and in the total angles. We calculate it at a distance = radius when
-    # there is absorption in the system, making sure that near_fields are False
-    # (which is the default). Including near-fields leads to strange effects
-    # when the calculation is done not over all angles but only a subset.
-    # When there isn't absorption, the distance does not enter the calculation.
+    # there is absorption in the system, neglecting the near fields. When there
+    # isn't absorption, the distance does not enter the calculation.
     diff_cs_detected = model.differential_cross_section(wavelen, angles)
     diff_cs_total = model.differential_cross_section(wavelen, angles_tot)
 
-    # integrate the differential cross sections to get the total cross section
-    integrand = diff_cs_detected * transmission
+    # integrate the differential cross sections to get the total cross section.
+    # The detected cross section includes the Fresnel transmission coefficients
+    # of each polarization channel at the entrance and exit interfaces
+    integrand = diff_cs_detected * t_medium_sample * transmission
     cscat_detected = _integrate_intensity(integrand, phi_min=phi_min,
                                           phi_max=phi_max)
     cscat_total = _integrate_intensity(diff_cs_total)
@@ -685,7 +683,7 @@ def reflection(model, wavelen,
                       "model.")
         cabs_total = 0
 
-    cext_total = (cscat_total + cabs_total).loc["avg"]
+    cext_total = cscat_total + cabs_total
 
     # now eq. 6 for the total reflection
     if thickness is None:
@@ -695,33 +693,20 @@ def reflection(model, wavelen,
         # use Beer-Lambert law to account for attenuation
         factor = ((1.0 - np.exp(-rho * cext_total * thickness))
                   * cscat_total/cext_total)
-        factor = factor.sel({sc.Coord.POL: "avg"})
     else:
         # Assume infinite thickness
         warnings.warn("Number density cannot be calculated for model. "
                       "Assuming infinite thickness")
         factor = 1.0
 
-    # Calculate the reflected intensity in each polarization channel
-    # separately, then average them. Note, however, we do average the
-    # extinction cross-section to normalize
-    reflectance = t_medium_sample * (cscat_detected/cext_total) * factor
+    reflectance = (cscat_detected/cext_total) * factor
 
     # if the detector captures specular reflections, include them in the
-    # reflectance
+    # reflectance. For unpolarized light, half the incident intensity is in
+    # each polarization channel
     specular_angle = np.pi - incident_angle
     if theta_refr_min < specular_angle <= theta_refr_max:
-        reflectance = reflectance + r_medium_sample
-
-    # calculate average of polarization and add to DataArray
-    reflectance_avg = reflectance.sum(sc.Coord.POL) / 2
-    reflectance = xr.concat((reflectance.isel({sc.Coord.POL: 0}, drop=True),
-                             reflectance.isel({sc.Coord.POL: 1}, drop=True),
-                             reflectance_avg), sc.Coord.POL)
-    reflectance.coords[sc.Coord.POL] = ["par", "perp", "avg"]
-
-    # arrange dims to canonical order so that .loc["avg"] works
-    reflectance = reflectance.transpose(sc.Coord.POL, ...)
+        reflectance = reflectance + r_medium_sample.sum(sc.Coord.POL) / 2
 
     model_output = xr.Dataset({"reflectance": reflectance,
                                "g": asymmetry_parameter,
@@ -996,44 +981,30 @@ def fresnel_coeffs(n1, n2, incident_angle):
 
 
 def _integrate_intensity(diff_cscat, phi_min=0, phi_max=2*np.pi):
-    """xarray wrapper around mie.integrate_intensity()
+    """xarray wrapper around mie.integrate_intensity(). Returns the cross
+    section, integrated over both polarization channels.
 
     """
     kd = diff_cscat.attrs.get("kd")
     if kd is None:
         kd = 1
+    polarization = diff_cscat.attrs.get("polarization", mie.UNPOLARIZED)
     thetas = diff_cscat.coords[sc.Coord.THETA]
     dscat_input_dims = [sc.Coord.THETAIDX]
     if sc.Coord.PHI in diff_cscat.coords:
-        phis = diff_cscat.coords[sc.Coord.PHI]
+        phis = diff_cscat.coords[sc.Coord.PHI].to_numpy()
         dscat_input_dims.append(sc.Coord.PHIIDX)
     else:
         phis = None
     dscat_input_dims.append(sc.Coord.POL)
 
-    input_core_dims = [dscat_input_dims, [sc.Coord.THETAIDX], [], [], []]
-    if phis is None:
-        input_core_dims.append([])
-    else:
-        input_core_dims.append([sc.Coord.PHIIDX])
-
-    output_core_dims = [[sc.Coord.POL]]
-    exclude_dims = {sc.Coord.POL}
-
+    kwargs = {"polarization": polarization, "phis": phis,
+              "phi_min": phi_min, "phi_max": phi_max}
     sigmas = xr.apply_ufunc(mie.integrate_intensity,
-                            diff_cscat.isel({sc.Coord.POL: [0, 1]}),
-                            thetas, kd, phi_min, phi_max, phis,
-                            output_core_dims=output_core_dims,
-                            input_core_dims=input_core_dims,
-                            exclude_dims=exclude_dims)
-
-    if phis is not None:
-        pol_coord = {sc.Coord.POL: ["x", "y", "avg"]}
-    else:
-        pol_coord = {sc.Coord.POL: ["par", "perp", "avg"]}
-    sigmas = sigmas.assign_coords(pol_coord)
-
-    # move POL axis to front for ease of using .loc
-    sigmas = sigmas.transpose(sc.Coord.POL, ...)
+                            diff_cscat.sel({sc.Coord.POL: ["par", "perp"]}),
+                            thetas, kd,
+                            kwargs=kwargs,
+                            input_core_dims=[dscat_input_dims,
+                                             [sc.Coord.THETAIDX], []])
 
     return sigmas
