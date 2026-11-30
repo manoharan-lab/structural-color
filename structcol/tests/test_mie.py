@@ -86,10 +86,13 @@ def test_form_factor():
                            7.24176462105438, 76.2910238480798, 54.1983836607738,
                            93.5508557840006])
 
-    iparperp = mie.calc_ang_scat(m, x, angles)
+    # BHMIE reports |S2|^2 and |S1|^2, the intensities for incident light
+    # polarized parallel and perpendicular to the scattering plane
+    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
+    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
     # squeeze to remove singlet wavelength dimension
-    assert_array_almost_equal(iparperp[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iparperp[..., 1].squeeze(), iperp_bhmie)
+    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
+    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)
 
 
 def test_efficiencies():
@@ -169,7 +172,10 @@ def test_absorbing_materials():
                            24.9801217735053, 53.2319915708624,
                            8.26505988320951, 47.4736966179677])
 
-    iparperp = mie.calc_ang_scat(m, x, angles)
-    # squeeze to remove singlet wavelen axis before comparison
-    assert_array_almost_equal(iparperp[..., 0].squeeze(), ipar_bhmie)
-    assert_array_almost_equal(iparperp[..., 1].squeeze(), iperp_bhmie)
+    # BHMIE reports |S2|^2 and |S1|^2, the intensities for incident light
+    # polarized parallel and perpendicular to the scattering plane
+    ipar = mie.calc_ang_scat(m, x, angles, polarization=mie.X_POLARIZED)
+    iperp = mie.calc_ang_scat(m, x, angles, polarization=mie.Y_POLARIZED)
+    # squeeze to remove singlet wavelength dimension
+    assert_array_almost_equal(ipar[..., 0].squeeze(), ipar_bhmie)
+    assert_array_almost_equal(iperp[..., 1].squeeze(), iperp_bhmie)

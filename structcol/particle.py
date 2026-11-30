@@ -18,6 +18,7 @@
 """
 Classes for specifying geometry and optical properties of particles, as well as
 methods for calculating form factors from such particles.
+
 .. moduleauthor :: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 """
 
@@ -281,7 +282,7 @@ class Sphere(Particle):
         return 3.0 * volume_fraction / (4.0 * np.pi * radius**3)
 
     def form_factor(self, wavelength, thetas, index_external, phis=None,
-                    incident_vector=None):
+                    polarization=mie.UNPOLARIZED):
         """Calculate form factor from Mie theory.
 
         Parameters
@@ -295,40 +296,23 @@ class Sphere(Particle):
             effective index.
         phis : `xr.DataArray`
             Azimuthal angles phi (in radians)
-        incident_vector : tuple (optional, default None)
-            vector describing the incident electric field. It is multiplied by
-            the amplitude scattering matrix to find the vector scattering
-            amplitude. If phis are not provided, then this vector should be in
-            the scattering plane basis, where the first element is the parallel
-            component and the second element is the perpendicular component. If
-            phis are provided, then this vector should be in the cartesian
-            basis, where the first element is the x-component and the second
-            element is the y-component. Note that the vector for unpolarized
-            light is the same in either basis, since either way it should be an
-            equal mix between the two othogonal polarizations: (1,1). If
-            incident_vector is None, the function assigns a value based on the
-            coordinate system. For the scattering plane basis, the assigned
-            value is (1,1) because most scattering plane calculations we're
-            interested in involve unpolarized light. For the cartesian basis,
-            the assigned value is (1,0) because if we are going to the trouble
-            to use the cartesian coordinate system, it is usually because we
-            want to do calculations using polarization, and these calculations
-            are much easier to convert to measured quantities when in the
-            cartesian coordinate system.
+        polarization : `mie.UNPOLARIZED` or 2-tuple (default `mie.UNPOLARIZED`)
+            Polarization state of the incident light: either `mie.UNPOLARIZED`
+            or a Jones vector (E_x, E_y).  See `mie.calc_ang_scat()`.
 
         Returns
         -------
         `xr.DataArray` :
-            Form factor for parallel and perpendicular polarizations as a
-            function of scattering angle, wavelength, and any other parameters
-            specified as arrays.
+            Components of the form factor in the polarization channels parallel
+            and perpendicular to the scattering plane, as a function of
+            scattering angle, wavelength, and any other parameters specified as
+            arrays. The sum of the two components is the form factor.
 
         Notes
         -----
-        The form factor is k^2 times the differential scattering cross-section.
-        The calculation is done by the pymie routines `mie.calc_ang_scat()` or
-        `mie.diff_scat_intensity()`, both of which return the differential
-        scattering cross-section nondimensionalized by k^2.
+        The calculation is done by the pymie routine `mie.calc_ang_scat()`,
+        which returns the differential scattering cross-section
+        nondimensionalized by |k|^2.
 
         """
         wavelen = sc.Quantity(wavelength.to_numpy(), sc.LENGTH_UNIT)
@@ -339,7 +323,7 @@ class Sphere(Particle):
         x = sc.size_parameter(n_ext, self.radius_q)
 
         # calculate form factor at radius of particle for absorbing systems
-        if np.any(n_ext.imag > 0) or (phis is not None):
+        if np.any(n_ext.imag > 0):
             kd = sc.size_parameter(n_ext, self.outer_radius_q)
             # don't need MAT coord on kd (which is always 0 because
             # outer_radius() returns a scalar)
@@ -348,13 +332,12 @@ class Sphere(Particle):
             kd = None
 
         form_factor = _form_factor(m, x, thetas, kd=kd, phis=phis,
-                                   incident_vector=incident_vector)
+                                   polarization=polarization)
 
         # add attributes to the DataArray
         if kd is not None:
             form_factor.attrs["kd"] = sc.wavevector(n_ext) * self.outer_radius
-        if incident_vector is not None:
-            form_factor.attrs["incident_vector"] = incident_vector
+        form_factor.attrs["polarization"] = polarization
         form_factor.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
 
         return form_factor
@@ -482,7 +465,7 @@ class SphereDistribution:
 
     def form_factor(self, wavelength, thetas, index_external,
                     phis=None,
-                    incident_vector=None,
+                    polarization=mie.UNPOLARIZED,
                     num_components=50):
         """
         Calculate the form factor for polydisperse systems.
@@ -539,7 +522,7 @@ class SphereDistribution:
 
             # for absorbing systems, calculate the differential cross-section
             # at the mean diameter
-            if np.any(np.abs(n_ext.imag) > 0) or phis is not None:
+            if np.any(np.abs(n_ext.imag) > 0):
                 kd = sc.size_parameter(n_ext, self.diameters[d]/2 * units)
             else:
                 kd = None
@@ -555,7 +538,7 @@ class SphereDistribution:
             x = sc.size_parameter(n_ext, diameter_range/2)
 
             ff_vec = _form_factor(m, x, thetas, kd=kd, phis=phis,
-                                  incident_vector=incident_vector)
+                                  polarization=polarization)
 
             # it might seem reasonable to calculate the form factor of each
             # individual radius in the Schulz distribution (meaning that we
@@ -580,14 +563,16 @@ class SphereDistribution:
         d = xr.DataArray(self.diameters/2,
                          coords={sc.Coord.SPECIES: range(len(self.diameters))})
         kd = sc.wavevector(n_ext) * d
-        if np.any(np.abs(n_ext.imag) > 0) or phis is not None:
+        if np.any(np.abs(n_ext.imag) > 0):
             f.attrs["kd"] = kd
+        f.attrs["polarization"] = polarization
         f.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
 
         return f
 
 
-def _form_factor(m, x, angles, kd=None, phis=None, incident_vector=None):
+def _form_factor(m, x, angles, kd=None, phis=None,
+                 polarization=mie.UNPOLARIZED):
     """Wrapper around pymie form-factor routines. Vectorizes calculation over
     coordinates in m and x DataArrays using xr.apply_ufunc(). Called internally
     by form_factor() methods.
@@ -606,7 +591,7 @@ def _form_factor(m, x, angles, kd=None, phis=None, incident_vector=None):
 
     exclude_dims = {sc.Coord.MAT}
 
-    kwargs = {"incident_vector": incident_vector}
+    kwargs = {"polarization": polarization}
     form_factor = xr.apply_ufunc(mie.calc_ang_scat,
                                  m, x, angles, kd, phis,
                                  kwargs=kwargs,
@@ -615,10 +600,7 @@ def _form_factor(m, x, angles, kd=None, phis=None, incident_vector=None):
                                  exclude_dims=exclude_dims)
 
     # add polarization coordinates
-    if phis is not None:
-        pol_coord = {sc.Coord.POL: ["x", "y"]}
-    else:
-        pol_coord = {sc.Coord.POL: ["par", "perp"]}
+    pol_coord = {sc.Coord.POL: ["par", "perp"]}
     form_factor = form_factor.assign_coords(pol_coord)
 
     # add non-index coordinate corresponding to angles (this is to allow
