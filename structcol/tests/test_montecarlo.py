@@ -30,7 +30,7 @@ from .. import montecarlo as mc
 from .. import detector as det
 import numpy as np
 import xarray as xr
-from numpy.testing import assert_equal, assert_almost_equal
+from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
 import pytest
 
 class TestSampling():
@@ -92,6 +92,7 @@ class TestSampling():
 
         assert_equal(sc_choices, rng_choices)
 
+
 class TestSimulation():
     """Tests for the Simulation class and methods
 
@@ -133,6 +134,76 @@ class TestSimulation():
 
         # Test that 'run' works
         sim.run()
+
+    @pytest.mark.xfail(strict=True, reason="sample_angles() has wrong "
+                       "marginal distribution for phi")
+    def test_sample_angles_rayleigh(self):
+        """Test that the sampler for the 2D phase function (which samples
+        angles for the fields MC model) produces the correct marginal
+        distributions for the sampled angles.
+
+        We marginalize the samples over theta or phi and compare their means to
+        the means of the marginal distributions calculated analytically. To
+        make the math straightforward, we compare to the results for a small
+        sphere in the Rayleigh limit in the dilute limit (structure factor =
+        1).
+
+        The phase function is the differential scattering cross section,
+        normalized by the scattering cross section (B&H p. 72 top paragraph):
+
+            p(theta, phi) = (1/C_sca) dC_sca/dOmega = |X|^2 / (k^2 C_sca),
+
+        where X is the vector scattering amplitude. For incident light
+        polarized along x, with phi measured from the x axis (B&H eq. 4.75 and
+        p. 121),
+
+            |X|^2 = |S2(theta)|^2 cos^2(phi) + |S1(theta)|^2 sin^2(phi).
+
+        In the Rayleigh limit, S1 = 3/2 a_1 and S2 = 3/2 a_1 cos(theta) (B&H
+        eq. 5.4), where a_1 is a constant.  That makes sense, because for a
+        dipole illuminated by x-polarized light, the intensity in the parallel
+        channel is proportional to cos^2(theta) and the intensity in the
+        perpendicular channel is constant.  Thus |X|^2 is proportional to
+
+            cos^2(theta) cos^2(phi) + sin^2(phi) = 1 - sin^2(theta) cos^2(phi)
+
+        Substituting cos^2(theta) = 1 - sin^2(theta) and using cos^2(phi) +
+        sin^2(phi) = 1, then normalizing by the integral over the sphere, gives
+
+            p(theta, phi) = 3/(8 pi) (1 - sin^2(theta) cos^2(phi))
+
+        Integrating over theta with the solid-angle element sin(theta) dtheta
+        dphi gives the marginal distribution of phi,
+
+            f(phi) = (1 - cos(2 phi)/2) / (2 pi),
+
+        so <cos(2 phi)> = -1/4. Integrating over phi gives the marginal
+        distribution of theta,
+
+            f(theta) = 3/8 (1 + cos^2(theta)) sin(theta),
+
+        so <cos^2(theta)> = 2/5.
+
+        """
+        wavelen = sc.Quantity('600.0 nm')
+        # size parameter about 0.05 to be close to Rayleigh limit
+        sphere = sc.Sphere(sc.ConstantIndex(1.5), sc.Quantity('5.0 nm'))
+        # dilute, so that the structure factor is 1
+        model = sc.model.HardSpheres(sphere, 1e-6, sc.ConstantIndex(1.0),
+                                     sc.ConstantIndex(1.0))
+        # 2 events give one sampled event per trajectory, so we get 20000
+        # samples
+        sim = mc.Simulation(model, wavelen, 2, 20000, "film", fields=True,
+                            rng=np.random.default_rng(1))
+        angles = sim.sample_angles()
+
+        # compare means of sampled angles to the means of the analytical
+        # marginal distributions. For 20000 samples, the standard errors on the
+        # means are 0.005 for cos(2 phi) and 0.002 for cos^2(theta), and the
+        # tolerances are about 4 standard errors
+        assert_allclose(np.cos(2*angles.phi).mean(), -1/4, atol=0.02)
+        assert_allclose((np.cos(angles.theta)**2).mean(), 2/5, atol=0.01)
+
 
     @pytest.mark.parametrize("reset", [True, False])
     def test_initialization(self, reset):
