@@ -345,18 +345,23 @@ class Simulation:
 
         thetas = angles
         if fields:
+            # The fields model samples theta and phi from the phase function
+            # for x-polarized light, with phi measured from the polarization
+            # direction of each packet
             phis = np.linspace(min_angle, 2*np.pi, num_phis)
+            ff_kwargs = {"polarization": mie.X_POLARIZED}
         else:
             phis = None
+            ff_kwargs = {}
 
         # calculate scattering quantities using the Model object
-        dscat = model.differential_cross_section(wavelen, thetas, phis=phis)
+        dscat = model.differential_cross_section(wavelen, thetas, phis=phis,
+                                                 **ff_kwargs)
         cscat = model.scattering_cross_section(dscat)
         self.p = model.phase_function(dscat)
 
         # calculate scattering and absorption coefficients in standard units
-        self.mu_scat = (model.number_density.to_preferred().magnitude
-                        * cscat.loc["avg"])
+        self.mu_scat = (model.number_density.to_preferred().magnitude * cscat)
         self.mu_abs = 4*np.pi * n_sample.imag / wavelen_da
 
         # store leading dimensions (any dimensions to broadcast over, such as
@@ -383,7 +388,7 @@ class Simulation:
             dscat = roughness_model.differential_cross_section(wavelen, thetas)
             cscat_total_mie = roughness_model.scattering_cross_section(dscat)
             mu_scat_mie = (roughness_model.number_density.to_preferred()
-                           .magnitude * cscat_total_mie.loc["avg"])
+                           .magnitude * cscat_total_mie)
 
             self.mu_scat_mie = mu_scat_mie
 
@@ -889,9 +894,7 @@ class Simulation:
         return np.moveaxis(M0, (0, 1), (-3, -2))
 
     def scatter(self, angles, effective_azimuth=None):
-        """
-        Calculates the directions of propagation after scattering (for either
-        'scattering plane' or 'cartesian' polarizations).
+        """Calculates the directions of propagation after scattering.
 
         At a scattering event, a photon packet adopts a new direction of
         propagation, which is randomly sampled from the phase function. The new
@@ -1119,14 +1122,8 @@ class Simulation:
         # will not be as accurate for polydisperse samples
         x = sc.size_parameter(n_sample, self.model.sphere.radius_q)
 
-        # calculate the mie amplitude scattering matrix
-        #
-        # amplitude_scattering_matrix() is set up to broadcast over phi (for
-        # each theta we calculate all the matrix for all phi values). Here we
-        # want to calculate the matrix for every event (for each trajectory i
-        # and event j we calculate the matrix for the combination of (theta_ij,
-        # phi_ij) in that event).  We therefore calculate the matrix for each
-        # theta (passing a flat array), then reshape
+        # calculate the mie amplitude scattering matrix for the scattering
+        # angle of every event (passing a flat array), then reshape
         S = mie.amplitude_scattering_matrix(m.to_numpy(), x.to_numpy(),
                                             theta.to_numpy().ravel())
 
