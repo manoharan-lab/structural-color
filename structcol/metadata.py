@@ -45,8 +45,9 @@ class Coord():
     INCIDENT = "incident_angle"
     # species index for multispecies systems
     SPECIES = "species"
-    # polarization for scattering calculations (should take on values "x", "y"
-    # for cartesian basis or "par", "perp" for scattering-plane basis)
+    # polarization channel for scattering calculations: "par" and "perp" for
+    # the channels parallel and perpendicular to the scattering plane, and
+    # "total" for their sum
     POL = "polarization"
     # Fresnel coefficient (should be either "r" or "t")
     FRESNEL = "fresnel"

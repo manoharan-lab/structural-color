@@ -92,7 +92,13 @@ class TestModel():
                                             sc.index.vacuum)
         dscat = model.differential_cross_section(wavelen, self.angles)
 
-        xr.testing.assert_equal(dscat, xr.ones_like(dscat)*const/np.abs(k)**2)
+        # because the constant form factor is for unpolarized light, it should
+        # be split equally between the two polarization channels.  Check this
+        dscat_expected = xr.ones_like(dscat)*const/np.abs(k)**2
+        xr.testing.assert_equal(dscat.loc["par":"perp"],
+                                dscat_expected.loc["par":"perp"]/2)
+        xr.testing.assert_equal(dscat.loc["total"],
+                                dscat_expected.loc["total"])
 
         # Test that constant structure factor yields the same results as form
         # factor.  There is no effective index for a FormStructureModel, unless
@@ -106,8 +112,8 @@ class TestModel():
         wavelength, thetas, _ = sc._parse_input_coords(wavelen, self.angles)
         ff = self.ps_sphere.form_factor(wavelength, thetas, sc.index.vacuum)
 
-        # dscat contains avg polarization; ff does not.  Also ff is
-        # nondimensional, so have to divide by k^2 to compare
+        # dscat contains total; ff does not. Also ff is nondimensional, so have
+        # to divide by k^2 to compare
         xr.testing.assert_equal(dscat.loc["par":"perp"], ff/np.abs(k**2))
 
         # Test that constant form factor yields the same results as structure
@@ -126,11 +132,12 @@ class TestModel():
 
         # test numpy versions because DataArrays will have different coords
         #
-        # dscat for both polarizations should be equal to s, after
-        # nondimensionalizing dscat by k^2
+        # the total dscat should be equal to s, after nondimensionalizing dscat
+        # by k^2, and each polarization channel should contain half
         k = sc.wavevector(index_matrix(wavelen))
-        assert_allclose(dscat[0]*np.abs(k)**2, s, rtol=1e-15)
-        assert_allclose(dscat[1]*np.abs(k)**2, s, rtol=1e-15)
+        assert_allclose(dscat.loc["total"]*np.abs(k)**2, s, rtol=1e-15)
+        assert_allclose(dscat.loc["par"]*np.abs(k)**2, s/2, rtol=1e-15)
+        assert_allclose(dscat.loc["perp"]*np.abs(k)**2, s/2, rtol=1e-15)
 
     def test_hardsphere_model(self):
         """tests that HardSphere model construction and differential cross
@@ -419,9 +426,8 @@ class TestModel():
         cscat = model.scattering_cross_section(dscat)
 
         # make sure we have correct coords and shape
-        assert cscat.shape == (3, len(np.atleast_1d(wavelen)), 1)
+        assert cscat.shape == (len(np.atleast_1d(wavelen)), 1)
         assert sc.Coord.VOLFRAC in cscat.coords
-        assert sc.Coord.POL in cscat.coords
 
         # now do calculation using Mie theory, using appropriate function for
         # the cross-section
@@ -473,9 +479,9 @@ class TestModel():
 
         # Now check that the Mie calculation and Model method calculations
         # agree.  We drop VOLFRAC dim, which is not in cscat_sud
-        cscat_avg = cscat.loc["avg"].isel({sc.Coord.VOLFRAC: 0}, drop=True)
+        cscat = cscat.isel({sc.Coord.VOLFRAC: 0}, drop=True)
         cscat_sud0 = cscat_sud[0].to_preferred().magnitude
-        assert_allclose(cscat_avg, cscat_sud0, rtol=1e-2)
+        assert_allclose(cscat, cscat_sud0, rtol=1e-2)
         # Agreement is to within 1e-2 relative error for absorbing media
         # (around 1e-3 but a little higher for certain wavelengths, and 1e-5
         # for non-absorbing. The discrepancy in absorbing media doesn't seem to
@@ -535,9 +541,9 @@ class TestModel():
 
     @pytest.mark.parametrize("volume_fraction", [1e-7, 1e-4, 1e-1, 0.30, 0.50])
     def test_scattering_cross_section_polarization(self, volume_fraction):
-        """Test that the total cross-sections for unpolarized light are the
-        same in the lab frame (cartesian coordinates) and in scattering plane
-        coordinates.
+        """Test that the scattering cross section for x-polarized light,
+        calculated as a function of theta and phi, is the same as for
+        unpolarized light.
         """
         wavelen = self.wavelen
 
@@ -549,48 +555,14 @@ class TestModel():
         thetas = sc.Quantity(np.linspace(0, np.pi, 10), "rad")
         phis = sc.Quantity(np.linspace(0, 2*np.pi, 20), "rad")
 
-        # do scattering plane calculation first.  Specifying incident vector
-        # here forces the calculation to go through
-        # mie.integrate_intensity_complex_medium(), which can handle an
-        # incident vector.  If we don't specify it, the calculation would go
-        # through mie.calc_ang_scat().
-        #
-        # For scattering plane coordinates, parallel and perpendicular
-        # polarizations rotate with phi, so that the scattering is azimuthally
-        # symmetric. To get all the light, we need to look at both the parallel
-        # and perpendicular components, which we do by specifying (1,1) for the
-        # incident vector:
-        ff_kwargs = {"incident_vector": (1, 1)}
-        dscat = model.differential_cross_section(wavelen, thetas, **ff_kwargs)
+        dscat = model.differential_cross_section(wavelen, thetas)
         cscat = model.scattering_cross_section(dscat)
 
-        # to show that incident vector was passed through, we pass an incorrect
-        # vector here.  Should get a different result
-        ff_kwargs["incident_vector"] = (1, 0)
-        dscat = model.differential_cross_section(wavelen, thetas, **ff_kwargs)
-        cscat_wrong = model.scattering_cross_section(dscat)
+        dscat_x = model.differential_cross_section(
+            wavelen, thetas, phis, polarization=mie.X_POLARIZED)
+        cscat_x = model.scattering_cross_section(dscat_x)
 
-        assert not np.allclose(cscat.to_numpy(), cscat_wrong.to_numpy())
-
-        # now do scattering plane calculation going through
-        # mie.calc_ang_scat(), without specifying incident vector
-        del ff_kwargs["incident_vector"]
-        dscat = model.differential_cross_section(wavelen, thetas, **ff_kwargs)
-        cscat_no_vector = model.scattering_cross_section(dscat)
-
-        assert_allclose(cscat, cscat_no_vector)
-
-        # now do cartesian.  Incident vector is polarized, but remember we're
-        # integrating over both polarizations at each detector position, so we
-        # should get all the scattered light.
-        ff_kwargs.update({"incident_vector": (1, 0)})
-        dscat_cart = model.differential_cross_section(wavelen, thetas, phis,
-                                                      **ff_kwargs)
-        cscat_cart = model.scattering_cross_section(dscat_cart)
-
-        # only the total cross section should be the same.  The x- and y-
-        # components should not be equal to the par and perp components.
-        assert_allclose(cscat_cart.loc["avg"], cscat.loc["avg"])
+        assert_allclose(cscat_x, cscat)
 
     @pytest.mark.parametrize("index_matrix", [sc.index.water,
                                               sc.ConstantIndex(1.59 + 0.001j),
@@ -884,7 +856,7 @@ def test_theta_refraction():
     n_sample = index_sample(wavelength)
     r_fresnel, _ = sc.model.fresnel_coeffs(n_medium, n_sample, incident_angle)
     r_fresnel_avg = (r_fresnel[0] + r_fresnel[1]) / 2
-    xr.testing.assert_equal(refl.reflectance.loc["avg"].drop_vars(sc.Coord.POL),
+    xr.testing.assert_equal(refl.reflectance,
                             r_fresnel_avg.drop_vars(sc.Coord.FRESNEL))
 
     # set theta_max to be slightly smaller than the theta at which light
@@ -900,7 +872,7 @@ def test_theta_refraction():
     refl2 = sc.model.reflection(model, wavelength, detector=detector)
 
     # reflectance should be zero in both cases
-    assert_equal(refl1.reflectance.loc["avg"].to_numpy(), 0)
+    assert_equal(refl1.reflectance.to_numpy(), 0)
     xr.testing.assert_allclose(refl1, refl2, rtol=1e-5)
 
 
@@ -988,9 +960,9 @@ def test_reflection_core_shell():
 
     # Compare old outputs (before adding core-shell capability) and new outputs
     # for a non-core-shell using Maxwell-Garnett
-    assert_allclose(refl1.reflectance.loc["avg"], refl.magnitude)
-    assert_allclose(refl1.g.loc["avg"], g.magnitude)
-    assert_allclose(refl1.lstar.loc["avg"], lstar.to_preferred().magnitude)
+    assert_allclose(refl1.reflectance, refl.magnitude)
+    assert_allclose(refl1.g, g.magnitude)
+    assert_allclose(refl1.lstar, lstar.to_preferred().magnitude)
 
     # Compare a non-core-shell and a core-shell with shell index of air using
     # Bruggeman.
@@ -1088,11 +1060,11 @@ def test_reflection_absorbing_particle():
     # lstar_mg2 and lstar_mg1 are now equal, so we don't need to compare to
     # lstar_mg2_before
 
-    assert_allclose(refl_mg1.reflectance.loc["avg"], refl_mg1_before)
-    assert_allclose(refl_mg2.reflectance.loc["avg"], refl_mg2_before)
-    assert_allclose(refl_mg1.g.loc["avg"], g_mg1_before)
-    assert_allclose(refl_mg2.g.loc["avg"], g_mg2_before)
-    assert_allclose(refl_mg1.lstar.loc["avg"],
+    assert_allclose(refl_mg1.reflectance, refl_mg1_before)
+    assert_allclose(refl_mg2.reflectance, refl_mg2_before)
+    assert_allclose(refl_mg1.g, g_mg1_before)
+    assert_allclose(refl_mg2.g, g_mg2_before)
+    assert_allclose(refl_mg1.lstar,
                     lstar_mg1_before.to_preferred().magnitude)
     xr.testing.assert_allclose(refl_mg1.lstar, refl_mg2.lstar)
 
@@ -1117,13 +1089,13 @@ def test_reflection_absorbing_particle():
     lstar_bg1_before = sc.Quantity(11593.280877304634, "nm")
     lstar_bg2_before = sc.Quantity(11593.280877304634, "nm")
 
-    assert_allclose(refl_bg1.reflectance.loc["avg"], refl_bg1_before)
-    assert_allclose(refl_bg2.reflectance.loc["avg"], refl_bg2_before)
-    assert_allclose(refl_bg1.g.loc["avg"], g_bg1_before)
-    assert_allclose(refl_bg2.g.loc["avg"], g_bg2_before)
-    assert_allclose(refl_bg1.lstar.loc["avg"],
+    assert_allclose(refl_bg1.reflectance, refl_bg1_before)
+    assert_allclose(refl_bg2.reflectance, refl_bg2_before)
+    assert_allclose(refl_bg1.g, g_bg1_before)
+    assert_allclose(refl_bg2.g, g_bg2_before)
+    assert_allclose(refl_bg1.lstar,
                     lstar_bg1_before.to_preferred().magnitude)
-    assert_allclose(refl_bg2.lstar.loc["avg"],
+    assert_allclose(refl_bg2.lstar,
                     lstar_bg2_before.to_preferred().magnitude)
 
     # test that the reflectance is (almost) the same when using an
@@ -1178,13 +1150,13 @@ def test_calc_g():
     x = pymie.size_parameter(wavelength, n_sample.to_numpy(), radius)
     g2 = mie.calc_g(m,x)
 
-    assert_allclose(refl1.g.loc["avg"], g2, rtol=1e-5)
+    assert_allclose(refl1.g, g2, rtol=1e-5)
 
     # Outputs before refactoring structcol
     g1_before = 0.5064750277811477
     g2_before = 0.5064757158664487
 
-    assert_allclose(refl1.g.loc["avg"], g1_before)
+    assert_allclose(refl1.g, g1_before)
     assert_allclose(g2, g2_before)
 
 def test_transport_length_dilute():
@@ -1221,7 +1193,7 @@ def test_transport_length_dilute():
 
     lstar_mie = 1 / (number_density * cscat * (1-g))
 
-    assert_allclose(refl.lstar.loc["avg"],
+    assert_allclose(refl.lstar,
                     lstar_mie.to_preferred().magnitude, rtol=1e-5)
 
 def test_reflection_absorbing_matrix():
@@ -1343,13 +1315,13 @@ def test_reflection_polydispersity():
     # the assert_allclose default of 1e-7 and pass with the same drift, so the
     # tolerance here was the odd one out rather than the values being wrong.
     rtol_refl = 1e-8
-    assert_allclose(refl.reflectance.loc["avg"], refl_before, rtol=rtol_refl)
-    assert_allclose(refl2.reflectance.loc["avg"], refl2_before, rtol=rtol_refl)
-    assert_allclose(refl.g.loc["avg"], g_before, rtol=rtol)
-    assert_allclose(refl2.g.loc["avg"], g2_before, rtol=rtol)
+    assert_allclose(refl.reflectance, refl_before, rtol=rtol_refl)
+    assert_allclose(refl2.reflectance, refl2_before, rtol=rtol_refl)
+    assert_allclose(refl.g, g_before, rtol=rtol)
+    assert_allclose(refl2.g, g2_before, rtol=rtol)
     # lstar results aren't quite as close
-    assert_allclose(refl.lstar.loc["avg"], lstar_before.to_preferred())
-    assert_allclose(refl2.lstar.loc["avg"], lstar2_before.to_preferred())
+    assert_allclose(refl.lstar, lstar_before.to_preferred())
+    assert_allclose(refl2.lstar, lstar2_before.to_preferred())
 
     # test that the reflectance using only the structure factor is the same
     # using the polydisperse formula vs using Percus-Yevick in the limit of
@@ -1381,13 +1353,13 @@ def test_reflection_polydispersity():
     lstar4_before = sc.Quantity(0.00020056044751316733, "mm")
 
     rtol = 1e-13
-    assert_allclose(refl3.reflectance.loc["avg"], refl3_before)
-    assert_allclose(refl4.reflectance.loc["avg"], refl4_before)
-    assert_allclose(refl3.g.loc["avg"], g3_before)
-    assert_allclose(refl4.g.loc["avg"], g4_before)
-    assert_allclose(refl3.lstar.loc["avg"], lstar3_before.to_preferred(),
+    assert_allclose(refl3.reflectance, refl3_before)
+    assert_allclose(refl4.reflectance, refl4_before)
+    assert_allclose(refl3.g, g3_before)
+    assert_allclose(refl4.g, g4_before)
+    assert_allclose(refl3.lstar, lstar3_before.to_preferred(),
                     rtol=rtol)
-    assert_allclose(refl4.lstar.loc["avg"], lstar4_before.to_preferred(),
+    assert_allclose(refl4.lstar, lstar4_before.to_preferred(),
                     rtol=rtol)
 
     # test that the reflectance using both the structure and form factors is
@@ -1411,12 +1383,12 @@ def test_reflection_polydispersity():
     # A/V: 0.011625051809100308
     lstar6_before = sc.Quantity(0.011593280876210265, "mm")
 
-    assert_allclose(refl5.reflectance.loc["avg"], refl5_before)
-    assert_allclose(refl6.reflectance.loc["avg"], refl6_before)
-    assert_allclose(refl5.g.loc["avg"], g5_before)
-    assert_allclose(refl6.g.loc["avg"], g6_before)
-    assert_allclose(refl5.lstar.loc["avg"], lstar5_before.to_preferred())
-    assert_allclose(refl6.lstar.loc["avg"], lstar6_before.to_preferred())
+    assert_allclose(refl5.reflectance, refl5_before)
+    assert_allclose(refl6.reflectance, refl6_before)
+    assert_allclose(refl5.g, g5_before)
+    assert_allclose(refl6.g, g6_before)
+    assert_allclose(refl5.lstar, lstar5_before.to_preferred())
+    assert_allclose(refl6.lstar, lstar6_before.to_preferred())
 
     # test that the reflectance is the same for a polydisperse monospecies
     # and a bispecies with equal types of particles
@@ -1518,13 +1490,13 @@ def test_reflection_polydispersity_with_absorption():
 
     # rtols here are based on decimal precisions of assert_array_almost_equal
     # tests in previous revision
-    assert_allclose(refl.reflectance.loc["avg"], refl_before, rtol=1e-2)
-    assert_allclose(refl2.reflectance.loc["avg"], refl2_before, rtol=1e-2)
-    assert_allclose(refl.g.loc["avg"], g_before)
-    assert_allclose(refl2.g.loc["avg"], g2_before)
-    assert_allclose(refl.lstar.loc["avg"], lstar_before.to_preferred(),
+    assert_allclose(refl.reflectance, refl_before, rtol=1e-2)
+    assert_allclose(refl2.reflectance, refl2_before, rtol=1e-2)
+    assert_allclose(refl.g, g_before)
+    assert_allclose(refl2.g, g2_before)
+    assert_allclose(refl.lstar, lstar_before.to_preferred(),
                     rtol=1e-2)
-    assert_allclose(refl2.lstar.loc["avg"], lstar2_before.to_preferred(),
+    assert_allclose(refl2.lstar, lstar2_before.to_preferred(),
                     rtol=1e-2)
 
     # test that the reflectance using only the structure factor is the same
@@ -1561,8 +1533,8 @@ def test_reflection_polydispersity_with_absorption():
     # does not depend on the magnitude of the cross-section, so can be compared
     # to previous results.
     rtol = 1e-11
-    assert_allclose(refl3.g.loc["avg"], g3_before, rtol=rtol)
-    assert_allclose(refl4.g.loc["avg"], g4_before, rtol=rtol)
+    assert_allclose(refl3.g, g3_before, rtol=rtol)
+    assert_allclose(refl4.g, g4_before, rtol=rtol)
 
     # test that the reflectance using both the structure and form factors is
     # the same using the polydisperse formula vs using Mie and Percus-Yevick in
@@ -1591,13 +1563,13 @@ def test_reflection_polydispersity_with_absorption():
     # output values above for reflectances are off by almost 10%. rtols based
     # on previous revision's (decimal) tolerances for
     # assert_array_almost_equal()
-    assert_allclose(refl5.reflectance.loc["avg"], refl5_before, rtol=1e-1)
-    assert_allclose(refl6.reflectance.loc["avg"], refl6_before, rtol=1e-1)
-    assert_allclose(refl5.g.loc["avg"], g5_before)
-    assert_allclose(refl6.g.loc["avg"], g6_before)
-    assert_allclose(refl5.lstar.loc["avg"], lstar5_before.to_preferred(),
+    assert_allclose(refl5.reflectance, refl5_before, rtol=1e-1)
+    assert_allclose(refl6.reflectance, refl6_before, rtol=1e-1)
+    assert_allclose(refl5.g, g5_before)
+    assert_allclose(refl6.g, g6_before)
+    assert_allclose(refl5.lstar, lstar5_before.to_preferred(),
                     rtol=1e-2)
-    assert_allclose(refl6.lstar.loc["avg"], lstar6_before.to_preferred(),
+    assert_allclose(refl6.lstar, lstar6_before.to_preferred(),
                     rtol=1e-2)
 
     # test that the reflectances are (almost) the same when using an

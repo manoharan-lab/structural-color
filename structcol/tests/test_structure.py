@@ -327,7 +327,7 @@ def test_structure_factor_data_reflectances():
                             0.03432092904706069, 0.03218808662896649]
 
     # squeeze out the singlet volume fraction dimension before comparing
-    assert_almost_equal(refl.reflectance.loc["avg"].squeeze(),
+    assert_almost_equal(refl.reflectance.squeeze(),
                         reflectance_expected)
 
     # calculate reflectance from Monte Carlo model
