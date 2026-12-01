@@ -135,8 +135,6 @@ class TestSimulation():
         # Test that 'run' works
         sim.run()
 
-    @pytest.mark.xfail(strict=True, reason="sample_angles() has wrong "
-                       "marginal distribution for phi")
     def test_sample_angles_rayleigh(self):
         """Test that the sampler for the 2D phase function (which samples
         angles for the fields MC model) produces the correct marginal

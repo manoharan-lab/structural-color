@@ -180,7 +180,6 @@ class Simulation:
                  incidence_phi_data=None,
                  min_angle = 0.01,
                  num_thetas = 200,
-                 num_phis = 300,
                  plot_initial=False,
                  spot_size=sc.Quantity('1.0 um'),
                  sample_diameter=None,
@@ -254,9 +253,6 @@ class Simulation:
         num_thetas : int
             Sets the number of thetas at which phase function p will be
             calculated.
-        num_phis : int
-            Sets the number of phis at which phase function p will be
-            calculated. Only used if polarization is True.
         plot_initial : boolean
             If plot_initial is set to True, function will create a 3d plot
             showing initial positions and directions of trajectories before
@@ -294,12 +290,27 @@ class Simulation:
             the surface becomes too "spiky" and light can no longer hit it,
             which reduces the reflectance down to 0.
         fields : boolean
-            If True, also returns the initial fields of trajectories
+            If True, also tracks the electric fields of trajectories. The
+            trajectories are then those of light with the incident
+            polarization set by `polarized`, because phi is sampled from its
+            distribution for polarized light (see `sample_angles()`). The
+            intensity results (from the trajectory weights) of a fields
+            simulation are therefore the incoherent results for that
+            incident polarization, not necessarily for unpolarized light.
+            For a film at normal incidence the total reflectance is the
+            same for any incident polarization by symmetry, but
+            angle-resolved quantities can differ.
         coherent : boolean
             If True, assumes the intial relative phases between trajectories
             are zero. If coherent is set to True while fields is set to False,
             then the coherent value is ignored, since there can be no coherence
             without taking into account the fields.
+        polarized : boolean (default True)
+            Polarization of the incident light, used only if fields is True.
+            If True, each packet is initially polarized along x. If False,
+            each packet initially has equal x and y amplitudes with random
+            phases, so that the ensemble of packets is unpolarized, although
+            each packet is elliptically polarized.
 
         Returns
         -------
@@ -333,32 +344,21 @@ class Simulation:
         self.fine_roughness = fine_roughness
         self.min_angle = min_angle
         self.num_thetas = num_thetas
-        self.num_phis = num_phis
 
-        # Define angles at which phase function will be calculated, based on
-        # whether light is polarized or unpolarized Scattering angles
-        # (typically from a small angle to pi). A non-zero small angle may be
-        # needed because S(q=0) can be subject to numerical artifacts. To
-        # prevent any errors or warnings, set the minimum value of angles to be
-        # a small value, such as 0.01.
+        # Define scattering angles at which the phase function will be
+        # calculated (typically from a small angle to pi). A non-zero small
+        # angle may be needed because S(q=0) can be subject to numerical
+        # artifacts. To prevent any errors or warnings, set the minimum value
+        # of angles to be a small value, such as 0.01.
         angles = np.linspace(min_angle, np.pi, num_thetas)
 
-        thetas = angles
-        if fields:
-            # The fields model samples theta and phi from the phase function
-            # for x-polarized light, with phi measured from the polarization
-            # direction of each packet
-            phis = np.linspace(min_angle, 2*np.pi, num_phis)
-            ff_kwargs = {"polarization": mie.X_POLARIZED}
-        else:
-            phis = None
-            ff_kwargs = {}
-
         # calculate scattering quantities using the Model object
-        dscat = model.differential_cross_section(wavelen, thetas, phis=phis,
-                                                 **ff_kwargs)
+        dscat = model.differential_cross_section(wavelen, angles)
         cscat = model.scattering_cross_section(dscat)
         self.p = model.phase_function(dscat)
+        # store the differential cross section, which sample_angles() uses to
+        # sample phi when fields are tracked
+        self.dscat = dscat
 
         # calculate scattering and absorption coefficients in standard units
         self.mu_scat = (model.number_density.to_preferred().magnitude * cscat)
@@ -367,8 +367,6 @@ class Simulation:
         # store leading dimensions (any dimensions to broadcast over, such as
         # wavelength or volume fraction).  These are determined by phase func
         p_leading = self.p.isel({sc.Coord.THETAIDX:0}, drop=True)
-        if phis is not None:
-            p_leading = p_leading.isel({sc.Coord.PHIIDX:0}, drop=True)
         self.leading_coords = p_leading.coords
         self.leading_dims = p_leading.dims
         self.leading_shape = p_leading.shape
@@ -385,7 +383,7 @@ class Simulation:
             roughness_model.index_external = roughness_model.index_matrix
             roughness_model.structure_factor = sc.structure.Constant(1.0)
 
-            dscat = roughness_model.differential_cross_section(wavelen, thetas)
+            dscat = roughness_model.differential_cross_section(wavelen, angles)
             cscat_total_mie = roughness_model.scattering_cross_section(dscat)
             mu_scat_mie = (roughness_model.number_density.to_preferred()
                            .magnitude * cscat_total_mie)
@@ -572,7 +570,9 @@ class Simulation:
             # Shape should be (..., 3, nevents+1, ntraj)
             fields = xr.zeros_like(position).astype(complex)
 
-            # initialize for unpolarized, incoherent light
+            # initialize the incident field along x if polarized is True,
+            # otherwise with equal x and y amplitudes (see `polarized` above).
+            # Phases are random unless coherent is True
             if coherent:
                 phase = np.zeros((2,ntraj))
             else:
@@ -606,8 +606,7 @@ class Simulation:
             self.traj.fields.loc[dict(event=1)] = self.traj.fields.sel(event=0)
 
     def run(self, rng=None):
-        """
-        Run the simulation.
+        """Run the simulation.
 
         Parameters
         ----------
@@ -628,13 +627,13 @@ class Simulation:
         fields = "fields" in self.traj
 
         if fields:
-            # When fields are tracked, phi is sampled from a 2D phase function
-            # that is calculated for light polarized along x, so phi is
-            # measured from the incoming polarization rather than from the
-            # previous scattering plane. The rotation that actually takes one
-            # scattering plane to the next is alpha = gamma + phi, where gamma
-            # is the polarization angle of the incoming field relative to the
-            # previous scattering plane.
+            # When fields are tracked, phi is sampled from its distribution for
+            # light polarized along x (see sample_angles()), so phi is measured
+            # from the incoming polarization rather than from the previous
+            # scattering plane. The rotation that actually takes one scattering
+            # plane to the next is alpha = gamma + phi, where gamma is the
+            # polarization angle of the incoming field relative to the previous
+            # scattering plane.
             #
             # gamma depends only on the field, not on the direction, so we can
             # propagate the field in its local basis first, calculate alpha,
@@ -658,11 +657,11 @@ class Simulation:
     def sample_angles(self, rng=None):
         """Samples scattering angles (theta) and azimuthal angles (phi)
 
-        if phase function p is 1d, phi is sampled from uniform distribution,
-        and theta from phase function distribution.
-
-        if phase function p is 2d, both theta and phi are sampled from p. Note
-        that theta must come first in the shape of the phase function
+        Theta is sampled from the phase function for unpolarized light. If
+        fields are tracked, phi is then sampled from its conditional
+        distribution given theta, and phi represents the azimuth from the
+        polarization direction. Otherwise phi is sampled from a uniform
+        distribution.
 
         Parameters
         ----------
@@ -677,6 +676,90 @@ class Simulation:
             cosines ("sintheta", "costheta", "sinphi", "cosphi", "theta",
             "phi")
 
+        Notes
+        -----
+        The phase function p(theta, phi) is the differential scattering cross
+        section divided by the scattering cross section C_sca (B&H p. 72),
+        normalized so that its integral over all solid angles is 1 (per B&H
+        convention -- other conventions differ). It is a probability density
+        per unit solid angle Omega. Because d(Omega) = sin(theta) d(theta)
+        d(phi), the joint probability density is
+
+            f(theta, phi) = p(theta, phi) sin(theta),
+
+        and the marginal and conditional distributions for (theta, phi) must be
+        calculated from f, not from p. We factor f as
+
+            f(theta, phi) = f(theta) f(phi | theta),
+
+        and sample theta from the marginal distribution f(theta) and then phi
+        from the conditional distribution f(phi | theta).
+
+        For unpolarized light, the phase function is independent of phi, and so
+        (by normalization) we have
+
+            f(theta, phi) = 2 pi p(theta) sin(theta) f(phi),
+
+        where p(theta) is the phase function for unpolarized light. We
+        therefore sample theta from f(theta) evaluated on the grid of theta
+        values used to calculate the phase function, where
+
+            f(theta) = 2 pi p(theta) sin(theta)
+
+        and we sample phi from the uniform distribution f(phi) = 1/(2 pi).
+
+        For light polarized along x, with phi measured from the x axis, the
+        phase function is (following B&H eq. 4.75)
+
+            p(theta, phi) = (|S2|^2 cos^2(phi) + |S1|^2 sin^2(phi))
+                            / (k^2 C_sca).
+
+        Note that in the form-structure model, |S1|^2 and |S2|^2 come from the
+        Mie amplitude scattering matrix and are multiplied by the structure
+        factor, which depends only on theta. Integrating f(theta, phi) over phi
+        and using the integral of cos^2(phi) or sin^2(phi) from 0 to 2 pi,
+        which is pi, gives the marginal distribution of theta:
+
+            f(theta) = pi (|S2|^2 + |S1|^2) sin(theta) / (k^2 C_sca)
+                     = 2 pi p(theta) sin(theta).
+
+        Note that this is the *same* marginal distribution as for unpolarized
+        light. What changes in this case is the sampling distribution for phi,
+        which is now conditional on theta.
+
+        To find the conditional distribution f(phi | theta), we divide
+        f(theta, phi) by f(theta) and use cos^2(phi) = (1 + cos(2 phi))/2
+        and sin^2(phi) = (1 - cos(2 phi))/2:
+
+            f(phi | theta) = (1 + beta(theta) cos(2 phi)) / (2 pi),
+
+        where
+
+            beta(theta) = (|S2|^2 - |S1|^2) / (|S2|^2 + |S1|^2).
+
+        Because |beta| <= 1, f(phi | theta) is nonnegative. Note that the
+        structure factor cancels from beta.
+
+        For the fields model, we sample theta from the same marginal
+        distribution as for unpolarized light, and we use the sampled values
+        for both the intensity and the field calculations. We then sample phi
+        from f(phi | theta) by rejection: we draw a trial phi uniformly from
+        [0, 2 pi) and accept it with probability
+
+            (1 + beta cos(2 phi)) / (1 + |beta|),
+
+        which is f(phi | theta) divided by its maximum value, (1 + |beta|)/(2
+        pi). Rejected samples are drawn again. The accepted values must, by
+        construction, be distributed according to f(phi | theta). The algorithm
+        converges quickly because on average at least half of the trials are
+        accepted, since the average acceptance probability is 1/(1 + |beta|) >=
+        1/2.
+
+        Finally, note that the conditional distribution of phi is derived for
+        linearly polarized light, even though the polarization is generally
+        elliptical after a scattering event. This is the approximation we use
+        in the fields model (see note under `calc_local_fields()`).
+
         """
         if rng is None:
             rng = self.rng
@@ -685,71 +768,64 @@ class Simulation:
         # so we only need to sample nevents-1.
         nsamples = self.nevents-1
         ntraj = self.ntrajectories
+        sampling_shape = self.leading_shape + (nsamples, ntraj)
 
         p = self.p
         thetas = p.coords["theta"]
 
-        if sc.Coord.PHI not in self.p.coords:
-            # if p depends only on theta,
+        # random numbers for sampling phi if fields are not tracked. These are
+        # drawn before theta is sampled so that the random number stream, and
+        # therefore the results, are the same as in previous versions
+        rand = rng.random(sampling_shape)
+
+        # Marginal distribution of theta, f(theta) = 2 pi p(theta) sin(theta)
+        prob = p * np.sin(thetas)*2*np.pi
+        # normalize to make it add up to 1
+        prob_norm = prob/prob.sum(sc.Coord.THETAIDX)
+
+        # expand and transpose to ensure proper broadcasting in sc.choice()
+        prob_norm = (prob_norm.expand_dims(("event", "trajectory"))
+                     .transpose(*self.leading_dims, "event", "trajectory",
+                                ...))
+
+        # Randomly sample the index of the scattering angle theta (we need the
+        # index to look up beta below)
+        theta_ind = sc.choice(p.coords[sc.Coord.THETAIDX], sampling_shape,
+                              prob_norm, rng=rng)
+        theta = thetas.to_numpy()[theta_ind]
+
+        if "fields" in self.traj:
+            # Sample phi from f(phi | theta) = (1 + beta cos(2 phi))/(2 pi),
+            # with beta = (|S2|^2 - |S1|^2)/(|S2|^2 + |S1|^2), by rejection
+            # (see Notes)
+            beta = ((self.dscat.loc["par"] - self.dscat.loc["perp"])
+                    / self.dscat.loc["total"])
+            # put theta as last axis and insert events and trajectories axes.
+            # Shape of beta is (..., 1, 1, num_thetas)
+            beta = (beta.transpose(*self.leading_dims, sc.Coord.THETAIDX)
+                    .to_numpy()[..., np.newaxis, np.newaxis, :])
+            # look up beta at the sampled value of theta. Afterward, beta is a
+            # 1D array flattened from (..., nevents-1, ntraj) containing beta
+            # at each sampled angle for every event and trajectory
+            beta = np.take_along_axis(beta, theta_ind[..., np.newaxis],
+                                      axis=-1)[..., 0].ravel()
+
+            # rejection sampling
+            phi = np.empty(beta.size)
+            pending = np.arange(beta.size)
+            while pending.size > 0:
+                trial = 2*np.pi*rng.random(pending.size)
+                b = beta[pending]
+                # accept with probability f(phi | theta) divided by its maximum
+                accept = (rng.random(pending.size) * (1 + np.abs(b))
+                          < 1 + b*np.cos(2*trial))
+                phi[pending[accept]] = trial[accept]
+                pending = pending[~accept]
+            phi = phi.reshape(sampling_shape)
+        else:
             # Randomly sample azimuthal angle phi from uniform distribution
             # [0 - 2pi]
-            sampling_shape = self.leading_shape + (nsamples, ntraj)
-            rand = rng.random(sampling_shape)
             phi = 2*np.pi*rand
-
-            # make sure probability is normalized
-            # prob is integral of p in solid angle
-            prob = p * np.sin(thetas)*2*np.pi
-            # normalize to make it add up to 1
-            prob_norm = prob/prob.sum(sc.Coord.THETAIDX)
-
-            # expand and transpose to ensure proper broadcasting in sc.choice()
-            prob_norm = (prob_norm.expand_dims(("event", "trajectory"))
-                         .transpose(*self.leading_dims, "event", "trajectory",
-                                    ...))
-
-            # Randomly sample scattering angle theta
-            theta = sc.choice(thetas, sampling_shape, prob_norm, rng=rng)
-
-        else:
-            # if p depends on theta and phi
-            # We must sample from the joint distribution
-            # p(theta, phi) = p(phi) * p(theta | phi).  First calculate p(phi)
-            # by marginalizing over theta:
-            p_phi = p.sum(sc.Coord.THETAIDX)
-
-            # expand and transpose to ensure proper broadcasting in sc.choice()
-            p_phi_norm = ((p_phi/p_phi.sum(sc.Coord.PHIIDX))
-                          .expand_dims(("event", "trajectory"))
-                          .transpose(*self.leading_dims, "event", "trajectory",
-                                     ...))
-
-            # sample indices for phi values. We need indices to calculate
-            # p(theta | phi) later.
-            sampling_shape = self.leading_shape + (nsamples, ntraj)
-            phi_ind = sc.choice(p_phi.coords[sc.Coord.PHIIDX],
-                                sampling_shape,
-                                p_phi_norm,
-                                rng=rng)
-            phi_ind = xr.DataArray(phi_ind,
-                                   dims = (self.leading_dims
-                                           + ("event", "trajectory")),
-                                   coords = {"event": range(1, self.nevents),
-                                             "trajectory": range(ntraj)})
-            phi_ind = phi_ind.assign_coords(self.leading_coords)
-
-            # and convert to sampled phis
-            phi = p_phi.coords[sc.Coord.PHI][phi_ind]
-
-            # Now calculate and normalize p(theta | phi) for each phi, event,
-            # and trajectory. Note: this is memory-intensive
-            # (nwavelengths * nevents * ntrajectories * ntheta)
-            p_theta = (p[..., phi_ind] * np.sin(thetas))
-            p_theta_norm = p_theta/p_theta.sum(sc.Coord.THETAIDX)
-            p_theta_norm = p_theta_norm.transpose(..., sc.Coord.THETAIDX)
-
-            # sample theta from conditional distribution
-            theta = sc.choice(thetas, sampling_shape, p_theta_norm, rng)
 
         # Assign coords, setting event number correctly (note again that we did
         # not sample angles for event 0)
@@ -910,15 +986,15 @@ class Simulation:
             system. All have dimensions of (nevents, ntrajectories).
         effective_azimuth : `xr.DataArray` (dims=..., event, traj), optional
             Azimuthal angle to rotate the scattering plane by, used in place of
-            the sampled phi. This is needed when fields are tracked: there the
-            2D phase function is calculated for light polarized along x, so the
-            sampled phi is measured from the incoming polarization direction
-            rather than from the previous scattering plane. The rotation from
-            the previous scattering plane to the current one is then
-            alpha = gamma + phi, where gamma is the polarization angle of the
-            incoming field. See `calc_local_fields()`, which computes alpha.
-            If None (the default), the sampled phi is used, which is correct
-            whenever phi is sampled uniformly.
+            the sampled phi. This is needed when fields are tracked: there phi
+            is sampled from its distribution for light polarized along x, so
+            the sampled phi is measured from the incoming polarization
+            direction rather than from the previous scattering plane. The
+            rotation from the previous scattering plane to the current one is
+            then alpha = gamma + phi, where gamma is the polarization angle of
+            the incoming field. See `calc_local_fields()`, which computes
+            alpha. If None (the default), the sampled phi is used, which is
+            correct whenever phi is sampled uniformly.
 
         """
         sintheta, costheta = angles["sintheta"], angles["costheta"]
@@ -1045,12 +1121,11 @@ class Simulation:
         return 0.5 * np.arctan2(U, Q)
 
     def calc_local_fields(self, angles):
-        """
-        Propagates the field through the scattering events, keeping it in the
-        local (parallel, perpendicular) scattering-plane basis of each event,
-        and returns the effective azimuthal rotations needed to get from one
-        scattering plane to the next accounting for the additional rotation of
-        the polarization direction.
+        """Propagates the field through the scattering events, keeping it in
+        the local (parallel, perpendicular) scattering-plane basis of each
+        event, and returns the effective azimuthal rotations needed to get from
+        one scattering plane to the next accounting for the additional rotation
+        of the polarization direction.
 
         Assumes the incident light propagates along +z and (for polarized
         light) is polarized along +x.
@@ -1058,12 +1133,12 @@ class Simulation:
         Here is an outline of how it is implemented:
 
         We start by expressing the incoming field in the scattering plane basis
-        of the upcoming event. When fields are tracked, the 2D phase function
-        is calculated for light polarized along x, so the sampled phi is
-        measured from the incoming polarization direction, not from the
-        previous scattering plane. The incoming polarization is itself at an
-        angle gamma from the parallel axis of the previous scattering plane, so
-        the basis must be rotated by the cumulative angle
+        of the upcoming event. When fields are tracked, phi is sampled from its
+        distribution for light polarized along x (see `sample_angles()`), so
+        the sampled phi is measured from the incoming polarization direction,
+        not from the previous scattering plane. The incoming polarization is
+        itself at an angle gamma from the parallel axis of the previous
+        scattering plane, so the basis must be rotated by the cumulative angle
 
             alpha = gamma + phi
 
@@ -1081,8 +1156,8 @@ class Simulation:
         Rotating the field basis by gamma while leaving the
         direction rotated by phi alone would leave the field non-transverse.
 
-        Known approximation: the 2D phase function that phi is sampled from is
-        calculated for *linearly* polarized light, and gamma keeps only the
+        Known approximation: the distribution that phi is sampled from is
+        derived for *linearly* polarized light, and gamma keeps only the
         orientation of the polarization ellipse. The field arriving at a
         scattering event is generally elliptical and not aligned with the lab x
         axis: S1 and S2 are complex with different phases, so a single
