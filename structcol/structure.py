@@ -1,5 +1,5 @@
 # Copyright 2016, Sofia Makgiriadou, Vinothan N. Manoharan, Victoria Hwang,
-# Annie Stephenson
+# Annie Stephenson, Maartje Goverts
 #
 # This file is part of the structural-color python package.
 #
@@ -23,6 +23,7 @@ structure factors
 .. moduleauthor :: Vinothan N. Manoharan <vnm@seas.harvard.edu>
 .. moduleauthor :: Victoria Hwang <vhwang@g.harvard.edu>
 .. moduleauthor :: Annie Stephenson <stephenson@g.harvard.edu>
+.. moduleauthor :: Maartje Goverts <m.m.goverts@student.tue.nl>
 """
 
 import numpy as np
@@ -611,6 +612,286 @@ class Polydisperse(StructureFactor):
         SM = xr.DataArray(SM.reshape(qd.shape), coords=qd.coords)
 
         return SM
+
+
+class PercusYevickMixture(StructureFactor):
+    """Partial structure factors of a mixture of hard spheres.
+
+    The mixture consists of discrete species of hard spheres, each with its own
+    diameter and number fraction. The partial structure factors S_ij(q)
+    describe the correlations between the centers of spheres of species i and
+    j. They are calculated from the analytical solution of the
+    multicomponent Ornstein-Zernike equation in the Percus-Yevick closure [1]_,
+    following the formulation in Appendix A of [2]_.
+
+    A polydisperse species can be represented by discretizing its size
+    distribution into species with different diameters.
+
+    Unlike other structure factors, this one's `calculate()` method returns a
+    matrix of partial structure factors rather than a single structure factor.
+    The wavevector is nondimensionalized by the number-averaged diameter
+    <d> = sum_i x_i d_i, where x_i is the number fraction of species i, so that
+    ql = q <d>.
+
+    Attributes
+    ----------
+    volume_fraction : np.array
+        total volume fraction of all the spheres
+    diameter_array : np.array
+        diameter of each species, divided by the number-averaged diameter
+    conc_array : np.array
+        number fraction of each species
+    lengthscale : structcol.Quantity [length]
+        number-averaged diameter, used to nondimensionalize q
+
+    Notes
+    -----
+    The partial structure factors are normalized such that S_ij -> delta_ij as
+    q -> infinity, where delta_ij is the Kronecker delta [2]_.
+
+    The expressions for the direct correlation functions contain terms up to
+    1/q^6 that cancel at small q, so the precision decreases as q decreases.
+    The error is set by q d_max, where d_max is the largest diameter: compared
+    to a 60-digit calculation, the absolute error in S_ij is about 1e-9 at
+    q d_max = 0.05, 1e-6 at q d_max = 0.01, and 1e-2 at q d_max = 0.001.
+
+    References
+    ----------
+    [1] A. Vrij, "Mixtures of hard spheres in the Percus-Yevick approximation.
+    Light scattering at finite angles," J. Chem. Phys. 71, 3267-3270 (1979).
+    https://doi.org/10.1063/1.438756
+
+    [2] J. Diaz Maier, K. Gaus, and J. Wagner, "Measurable structure factors
+    of dense dispersions containing polydisperse optically inhomogeneous
+    particles," J. Appl. Cryst. 57, 1503-1513 (2024).
+    https://doi.org/10.1107/S1600576724007957
+
+    """
+    def __init__(self, volume_fraction, diameters, number_fractions):
+        """
+        Parameters
+        ----------
+        volume_fraction : array-like
+            total volume fraction of all the spheres
+        diameters : array-like (structcol.Quantity [length])
+            diameter of each species
+        number_fractions : array-like
+            number fraction of each species. Must sum to 1.
+
+        """
+        phi = np.atleast_1d(volume_fraction)
+        conc_array = np.atleast_1d(number_fractions)
+
+        if np.size(diameters) != len(conc_array):
+            raise ValueError("diameters and number_fractions must be the "
+                             "same length.")
+        if not np.isclose(np.sum(conc_array), 1.0):
+            raise ValueError("Number fractions must sum to 1.")
+        if np.any(phi >= 1.0):
+            raise ValueError("total volume fraction must be smaller than 1.")
+
+        # nondimensionalize diameters by the number-averaged diameter
+        diameters = np.atleast_1d(diameters)
+        self.lengthscale = np.sum(conc_array * diameters)
+
+        self.volume_fraction = phi
+        self.diameter_array = (diameters/self.lengthscale).to("").magnitude
+        self.conc_array = conc_array
+
+    def calculate(self, ql):
+        """Calculates the partial structure factors.
+
+        Parameters
+        ----------
+        ql : `xr.DataArray`
+            product of the magnitude of the scattering wavevector and the
+            number-averaged diameter (see `StructureFactor.calculate()`)
+
+        Returns
+        -------
+        `xr.DataArray` (dims=..., volume_fraction, species, species2)
+            partial structure factors S_ij(q), where the "species" dimension
+            is i and the "species2" dimension is j
+
+        """
+        # all lengths below are in units of the number-averaged diameter, and
+        # all wavevectors in units of its inverse
+        diameter_array = self.diameter_array
+        conc_array = self.conc_array
+        n = len(conc_array)
+
+        # add a volume fraction dimension to q, so that the calculation
+        # broadcasts over volume fractions. Shape of q_array is (..., n_phi),
+        # where ... are the dimensions of ql (such as wavelength and angle)
+        phi = xr.DataArray(self.volume_fraction,
+                           coords={sc.Coord.VOLFRAC: self.volume_fraction})
+        q_da = ql.broadcast_like(phi).transpose(..., sc.Coord.VOLFRAC)
+        q_array = q_da.to_numpy()
+
+        # total number density, from phi = rho * (average particle volume)
+        average_volume = 4.0 / 3.0 * np.pi * np.sum(conc_array
+                                                    * (diameter_array/2)**3)
+        rho = self.volume_fraction/average_volume  # shape (n_phi,)
+
+        # calculate some constants that we will need more often
+        # first calculate the first, second and third moment. These have shape
+        # (n_phi,), and we add two trailing axes so that they broadcast with
+        # matrices of shape (n, n)
+        xi_1 = _xi_x(diameter_array, conc_array, rho, 1)[:, None, None]
+        xi_2 = _xi_x(diameter_array, conc_array, rho, 2)[:, None, None]
+        xi_3 = _xi_x(diameter_array, conc_array, rho, 3)[:, None, None]
+        rho = rho[:, None, None]
+
+        # calculate (1 - xi_3) as a constant and the square and cube
+        # since we will need these multiple times
+        constant_1minx3 = 1.0 - xi_3
+        constant_1minx3_2 = constant_1minx3**2
+        constant_1minx3_3 = constant_1minx3**3
+
+        # constants that don't depend on the choice of species i and j or value
+        # of q. Shape (n_phi, 1, 1)
+        # equation 21 in [2]
+        beta_0 = ((9.0 * xi_2**2 + 3.0 * xi_1 * constant_1minx3)
+                  / constant_1minx3_3)
+
+        # equations 19 and 20 in [2]. a_array has shape (n_phi, 1, n) and a_2
+        # has shape (n_phi, 1, 1). Note that conc_array is normalized, so to
+        # get the actual number densities we must multiply by rho.
+        a_array = ((1.0 - xi_3 + 3.0 * diameter_array * xi_2)
+                   / constant_1minx3_2)
+        a_2 = np.sum(a_array**2 * conc_array * rho, axis=-1, keepdims=True)
+
+        # calculate terms that depend on the choice of species i and j
+        # broadcast d_i in shape (n, 1) and d_j in shape
+        # (1, n) so that multiplication/addition gives
+        # matrix with shape (n, n)
+        d_i = diameter_array[:, None]  # shape (n, 1)
+        d_j = diameter_array[None, :]  # shape (1, n)
+
+        # equation 17 in [2]
+        d_ij = 0.5 * (d_i + d_j)       # shape (n, n)
+        # product used in equations
+        d_i_j = d_i * d_j              # shape (n, n)
+
+        # equation 22 in [2]. Shape (n_phi, n, n), as are B_ij and D_ij
+        A_ij = ((d_ij * constant_1minx3 + 1.5 * d_i_j * xi_2)
+                / constant_1minx3_2)
+
+        # equation 23 in [2]
+        B_ij = 1.0 / constant_1minx3 - beta_0 * d_i_j
+
+        # equation 24 in [2]
+        D_ij = ((6.0 * xi_2 + 12.0 * d_ij * (xi_1 + 3.0 * xi_2**2
+                                             / constant_1minx3))
+                / constant_1minx3_2)
+
+        conc_a = conc_array[:, None]
+        conc_b = conc_array[None, :]
+        sqrt_conc = np.sqrt(conc_a * conc_b)  # (n, n)
+
+        # here q dependence starts
+        # add an axis to q_array so that multiplication with diameter_array
+        # with shape (n,) gives an array with shape (..., n_phi, n)
+        q = q_array[..., None]  # shape (..., n_phi, 1)
+
+        # matrix containing qd/2 or q*radius, argument of S and C, defined
+        # above equation 25 in [2]
+        qr = 0.5 * q * diameter_array  # shape (..., n_phi, n)
+
+        # auxiliary functions S and C, defined above equation 25 in [2]
+        S = np.sin(qr)                 # shape (..., n_phi, n)
+        C = np.cos(qr)                 # shape (..., n_phi, n)
+
+        # broadcast S_i/C_i in shape (..., n_phi, n, 1) and S_j/C_j in shape
+        # (..., n_phi, 1, n) so that multiplication/addition gives
+        # matrix with shape (..., n_phi, n, n)
+        S_i = S[..., :, None]  # shape (..., n_phi, n, 1)
+        S_j = S[..., None, :]  # shape (..., n_phi, 1, n)
+        C_i = C[..., :, None]  # shape (..., n_phi, n, 1)
+        C_j = C[..., None, :]  # shape (..., n_phi, 1, n)
+
+        # precalculate q_reciprocal and its powers, with two trailing axes so
+        # that they broadcast with the matrices
+        q_reciprocal = 1.0 / q_array[..., None, None]  # (..., n_phi, 1, 1)
+        q_reciprocal2 = q_reciprocal ** 2              # (..., n_phi, 1, 1)
+        q_reciprocal3 = q_reciprocal ** 3              # (..., n_phi, 1, 1)
+        q_reciprocal4 = q_reciprocal ** 4              # (..., n_phi, 1, 1)
+
+        # equation 25 in [2]. Shape (..., n_phi, n, n), as are the other mu
+        # terms
+        mu_A = A_ij * ((S_i * S_j - C_i * C_j) * q_reciprocal2)
+
+        # equation 26 in [2]
+        mu_B = B_ij * ((C_i * S_j + C_j * S_i) * q_reciprocal3)
+
+        # equation 27 in [2]
+        mu_D = D_ij * ((S_i * S_j) * q_reciprocal4)
+
+        # equation 28 in [2]
+        mu_tilde = ((4.0 * np.pi * a_2) * q_reciprocal4
+                    * (C_i * C_j * d_i_j * 0.25
+                       + S_i * S_j * q_reciprocal2
+                       - (C_i * S_j * d_i + C_j * S_i * d_j) * 0.5
+                          * q_reciprocal))
+
+        # equation 29 in [2]
+        c_ij = -4.0 * np.pi * (mu_A + mu_B + mu_D + mu_tilde)
+
+        # in text above equation 30 in [2]
+        C_ij_weighted = c_ij * sqrt_conc
+
+        # construct (I - rho * C_ij) for each q and volume fraction
+        identity = np.eye(n)
+
+        # now this matrix is the inverse matrix in equation 30 in [2]
+        # (..., n_phi, n, n)
+        matrix_inverse_batch = identity - rho * C_ij_weighted
+
+        # now solve equation 30 in [2]
+        # solve all (I - rho*C_ij) * S = I to find S_ij = inverse of
+        # (I - rho*C_ij). We do this calculation for all q and volume
+        # fractions at once, therefore name 'matrix_inverse_batch'
+        I_mat = np.broadcast_to(identity, matrix_inverse_batch.shape)
+        S_q_matrix = np.linalg.solve(matrix_inverse_batch, I_mat)
+
+        species = np.arange(n)
+        return xr.DataArray(S_q_matrix,
+                            dims=q_da.dims + (sc.Coord.SPECIES,
+                                              sc.Coord.SPECIES2),
+                            coords={**q_da.coords,
+                                    sc.Coord.SPECIES: species,
+                                    sc.Coord.SPECIES2: species})
+
+
+def _xi_x(diameter_array, conc_array, rho, x):
+    """Calculates the x'th moment of xi, following eq. 18 in [1]_
+
+    Parameters
+    ----------
+    diameter_array : np.array
+        contains all values of d to evaluate
+    conc_array : np.array
+        contains number fraction for each d
+    rho : float or np.array
+        total number density
+    x : integer
+        power x to calculate x'th moment
+
+    Returns
+    -------
+    xi_x : float or np.array (same shape as rho)
+        x'th moment of xi
+
+    References
+    ----------
+    [1] J. Diaz Maier, K. Gaus, and J. Wagner, "Measurable structure factors
+    of dense dispersions containing polydisperse optically inhomogeneous
+    particles," J. Appl. Cryst. 57, 1503-1513 (2024).
+    https://doi.org/10.1107/S1600576724007957
+
+    """
+    xi_x = np.pi/6.0 * rho * np.sum(conc_array * diameter_array**x)
+    return xi_x
 
 
 class Interpolated(StructureFactor):

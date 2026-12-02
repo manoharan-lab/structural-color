@@ -67,6 +67,14 @@ class TestModel():
                                                 sc.index.vacuum,
                                                 particle = self.ps_sphere)
 
+        # partial structure factors are not supported (yet)
+        mixture = sc.structure.PercusYevickMixture(0.5, self.ps_radius*2,
+                                                   [1.0])
+        with pytest.raises(TypeError, match="partial structure factors"):
+            model = sc.model.FormStructureModel(None, mixture, self.ps_radius,
+                                                sc.index.vacuum,
+                                                sc.index.vacuum)
+
         # not specifying particle/volume_fraction should lead
         # to an error when calculating number density
         model = sc.model.FormStructureModel(None, None, self.ps_radius,

@@ -43,8 +43,11 @@ class Coord():
     PHIIDX = "phi_index"
     # incident angle for Fresnel calculations
     INCIDENT = "incident_angle"
-    # species index for multispecies systems
+    # species index for multispecies systems. SPECIES2 is a second species
+    # index, used for quantities that depend on pairs of species, such as
+    # partial structure factors
     SPECIES = "species"
+    SPECIES2 = "species2"
     # polarization channel for scattering calculations: "par" and "perp" for
     # the channels parallel and perpendicular to the scattering plane, and
     # "total" for their sum

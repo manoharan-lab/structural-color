@@ -103,6 +103,10 @@ class FormStructureModel(Model):
         self.form_factor = form_factor
         if structure_factor is None:
             structure_factor = sc.structure.Constant(1.0)
+        if isinstance(structure_factor, sc.structure.PercusYevickMixture):
+            raise TypeError("PercusYevickMixture returns partial structure "
+                            "factors, which FormStructureModel does not "
+                            "handle")
         self.structure_factor = structure_factor
         self.lengthscale = lengthscale
         self.index_external = index_external

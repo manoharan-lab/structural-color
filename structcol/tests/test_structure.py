@@ -28,7 +28,7 @@ from structcol import detector as det
 import numpy as np
 import xarray as xr
 
-from numpy.testing import assert_equal, assert_almost_equal
+from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
 import pytest
 
 
@@ -273,6 +273,147 @@ class TestStructureFactor():
         structure_factor = sc.structure.Interpolated(s_data, ql_data)
         s = structure_factor(ql).to_numpy()
         assert_equal(s[0], 1)
+
+
+class TestPercusYevickMixture():
+    """Tests for the partial structure factors of hard-sphere mixtures"""
+
+    def test_single_species(self):
+        """A mixture with one species should have the same structure factor as
+        the monodisperse Percus-Yevick structure factor.
+
+        """
+        phi = np.array([0.1, 0.3, 0.5])
+        d = sc.Quantity("0.2 um")
+        # start at qd = 0.1 because the monodisperse PercusYevick class loses
+        # precision at small qd. Claude compared the result (without the Taylor
+        # series approximation, which is used below qd=0.01) to a calculation
+        # using 60-digit precision and found that PercusYevick.calculate()'s
+        # error is up to 1e-8 at qd = 0.05 and 3e-10 at qd = 0.1, whereas it
+        # found that PercusYevickMixture is accurate to 1e-12 at qd = 0.1
+        qd = np.linspace(0.1, 30, 300)
+
+        s_mono = sc.structure.PercusYevick(phi)(qd)
+        s_mix = sc.structure.PercusYevickMixture(phi, d, [1.0])(qd)
+
+        # residual differences come from roundoff in the cancellation of the
+        # small-q terms (see above)
+        assert_allclose(s_mix.squeeze().to_numpy(),
+                        s_mono.to_numpy(), atol=1e-9)
+
+    def test_identical_species(self):
+        """Splitting a single species into two species with identical
+        diameters should not change the structure.
+
+        The total structure factor of a mixture is
+            S = sum_ij sqrt(x_i x_j) S_ij,
+        where x_i is the number fraction of species i (Ginoza and Yasutomi,
+        Phys. Rev. E 59, 2060 (1999)). If the two species are identical, S must
+        equal the structure factor of the single species. And if they also have
+        equal number fractions, exchanging the labels of the species changes
+        nothing, so S_11 = S_22.
+
+        """
+        phi = 0.4
+        x = np.array([0.5, 0.5])
+        qd = np.linspace(0.05, 30, 300)
+
+        s = sc.structure.PercusYevickMixture(phi, sc.Quantity("0.2 um"),
+                                             [1.0])(qd).squeeze()
+        s_ij = sc.structure.PercusYevickMixture(phi,
+                                                sc.Quantity([0.2, 0.2], "um"),
+                                                x)(qd).squeeze()
+        s_total = (np.sqrt(np.outer(x, x)) * s_ij).sum((sc.Coord.SPECIES,
+                                                        sc.Coord.SPECIES2))
+
+        # roundoff in PercusYevickMixture is below 1e-10 for qd >= 0.05
+        assert_allclose(s_total.to_numpy(), s.to_numpy(), atol=1e-9)
+        # partial structure factors should be equal for equal number fractions
+        assert_allclose(s_ij[:, 0, 0].to_numpy(), s_ij[:, 1, 1].to_numpy(),
+                        atol=1e-9)
+
+    def test_dilute_limit(self):
+        """Partial structure factors should approach the Kronecker delta in the
+        dilute limit, where there are no correlations between particles.
+
+        """
+        phi = 1e-8
+        d = sc.Quantity([0.2, 0.02], "um")
+        ql = np.linspace(0.05, 30, 300)
+        s_ij = sc.structure.PercusYevickMixture(phi, d, [0.5, 0.5])(ql)
+
+        # Set tolerance to 10^-6 because S_ij - delta_ij is proportional to phi
+        # at low phi (first order term in Taylor expansion). Claude calculates
+        # a coefficient of at most 8 at these diameters, so atol should be set
+        # to be larger than 1e-8 * 8
+        assert_allclose(s_ij.squeeze().to_numpy(),
+                        np.broadcast_to(np.eye(2), (len(ql), 2, 2)),
+                        atol=1e-6)
+
+    def test_against_mixscatter(self):
+        """Compare to partial structure factors for a three-species mixture
+        calculated with mixscatter 0.2.5 (the code accompanying Diaz Maier et
+        al., J. Appl. Cryst. 57, 1503 (2024)) using
+
+            from mixscatter.mixture import Mixture
+            from mixscatter.liquidstructure import PercusYevick
+            mixture = Mixture(radii, number_fractions)
+            S = PercusYevick(wavevector=q, mixture=mixture,
+                             volume_fraction_total=phi
+                             ).partial_structure_factor
+
+        with radii and q in micrometers and inverse micrometers.
+
+        """
+        radii = sc.Quantity(np.array([0.1, 0.0125, 0.06]), "um")
+        x = np.array([0.2, 0.7, 0.1])
+        phi = 0.4
+        q = sc.Quantity(np.array([0.5, 5.0, 20.0, 50.0]), "1/um")
+
+        s_expected = np.array(
+            [[[0.09625076367538055, -0.11208208163023552, -0.23355734319766283],
+              [-0.11208208168360433, 1.159784320756819, 0.10147589879954941],
+              [-0.23355734315456975, 0.10147589855254283, 0.9990348290361646]],
+             [[0.10158663033907166, -0.11634051318265469, -0.2378053005710935],
+              [-0.11634051318265891, 1.1620158004179717, 0.10105870991128182],
+              [-0.2378053005710921, 0.10105870991126362, 0.9965350806743235]],
+             [[0.2625475011721964, -0.2235655020911028, -0.31680177148378075],
+              [-0.2235655020911028, 1.2106907394660427, 0.08991400014107082],
+              [-0.3168017714837807, 0.08991400014107076, 0.9457103659736575]],
+             [[0.7434473470909518, 0.13079129189261912, 0.021652822577539504],
+              [0.1307912918926191, 0.9959302792929934, -0.07282882113946619],
+              [0.02165282257753951, -0.07282882113946619, 1.054876539945387]]])
+
+        structure_factor = sc.structure.PercusYevickMixture(phi, 2*radii, x)
+        ql = (q * structure_factor.lengthscale).to("").magnitude
+        s_ij = structure_factor(ql)
+
+        # At q = 0.5/um the mixscatter values are not symmetric to within
+        # 2.5e-10 (compare S_12 and S_21), which sets the scale of their
+        # roundoff error
+        assert_allclose(s_ij.squeeze().to_numpy(), s_expected, atol=1e-9)
+
+    def test_dimensions(self):
+        """Partial structure factors should broadcast over wavevectors and
+        volume fractions and have the species dimensions last."""
+        phi = np.array([0.2, 0.4])
+        ql = xr.DataArray(np.linspace(1, 50, 7), dims="q")
+        d = sc.Quantity([0.2, 0.05], "um")
+        s_ij = sc.structure.PercusYevickMixture(phi, d, [0.5, 0.5])(ql)
+        assert s_ij.dims == ("q", sc.Coord.VOLFRAC, sc.Coord.SPECIES,
+                             sc.Coord.SPECIES2)
+        assert s_ij.shape == (7, 2, 2, 2)
+        # partial structure factors are symmetric in the species
+        assert_allclose(s_ij.to_numpy(),
+                        np.swapaxes(s_ij.to_numpy(), -1, -2), atol=1e-12)
+
+    def test_input_errors(self):
+        d = sc.Quantity([0.2, 0.05], "um")
+        with pytest.raises(ValueError):
+            sc.structure.PercusYevickMixture(0.4, d, [1.0])
+        with pytest.raises(ValueError):
+            sc.structure.PercusYevickMixture(0.4, d, [0.5, 0.6])
+
 
 @pytest.mark.slow
 def test_structure_factor_data_reflectances():
