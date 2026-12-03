@@ -363,13 +363,9 @@ class SphereDistribution:
         zero concentration are kept and contribute nothing.
     polydispersities : array-like (structcol.Quantity [dimensionless])
         Polydispersity index of each species. Must have one element for each
-        sphere.
-    polydispersity_bound : float (default 1e-5)
-        Lower bound on the polydispersity (polydispersity of zero will lead to
-        errors)
+        sphere. A polydispersity of zero means the species is monodisperse.
     """
-    def __init__(self, spheres, concentrations, polydispersities,
-                 polydispersity_bound = 1e-5):
+    def __init__(self, spheres, concentrations, polydispersities):
         self.spheres = np.atleast_1d(spheres)
         self.num_species = len(self.spheres)
 
@@ -388,18 +384,13 @@ class SphereDistribution:
         if not np.isclose(np.sum(concentrations), 1.0):
             raise ValueError("Concentrations must sum to 1")
 
-        self.concentrations = concentrations
+        if np.any(polydispersities < 0):
+            raise ValueError("Polydispersities must be nonnegative")
 
+        self.concentrations = concentrations
         self.diameters = np.array([sphere.outer_diameter
                                    for sphere in self.spheres])
-
-        # if the pdi is zero, assume it's very small (we get the same results)
-        # because otherwise we get a divide by zero error
-        self.polydispersity_bound = polydispersity_bound
-        pdi = polydispersities.astype(float)
-        pdi[pdi < self.polydispersity_bound] = self.polydispersity_bound
-
-        self.pdi = pdi
+        self.pdi = polydispersities
 
     @property
     def outer_radii(self):
@@ -444,25 +435,29 @@ class SphereDistribution:
         The number density is rho = phi/(pi/6 sum_s c_s <d_s^3>), where c_s is
         the number fraction (concentration) of species s and <d_s^3> is the
         mean cubed diameter of its Schulz distribution. For a Schulz
-        distribution with mean diameter <d> and polydispersity p,
+        distribution with mean diameter <d> and polydispersity p (the standard
+        deviation divided by the mean),
 
-            <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2,
+            <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2).
 
-        where t = (1 - p^2)/p^2 (see `structcol.model.size_distribution()`).
-        This follows from the moments of the gamma distribution, since
-        (t+1) d/<d> is gamma-distributed with shape parameter t+1.
+        This follows from writing <d^3> in terms of the mean, variance
+        (p^2 <d>^2), and skewness (2p) of the distribution, which is a gamma
+        distribution with shape parameter 1/p^2. Equivalently,
+        <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2, where t = (1 - p^2)/p^2 (see
+        `structcol.model.size_distribution()`), but the expression in terms
+        of p also holds for a monodisperse species (p = 0).
 
         """
-        t = (1 - self.pdi**2)/self.pdi**2
-        mean_cubed_diameter = (self.diameters_q**3
-                               * (t + 2)*(t + 3)/(t + 1)**2)
+        p = self.pdi
+        mean_cubed_diameter = self.diameters_q**3 * (1 + p**2)*(1 + 2*p**2)
         return volume_fraction / (np.pi/6 * np.sum(self.concentrations
                                                    * mean_cubed_diameter))
 
     def form_factor(self, wavelength, thetas, index_external,
                     phis=None,
                     polarization=mie.UNPOLARIZED,
-                    num_components=50):
+                    num_components=50,
+                    polydispersity_bound=1e-5):
         """
         Calculate the form factor for polydisperse systems.
 
@@ -470,7 +465,9 @@ class SphereDistribution:
         to polydisperse systems under some approximations. See the docstring of
         `Sphere.form_factor` for parameters and return values.  num_components
         is the number of components to use in discretizing the size
-        distribution.
+        distribution. Polydispersities smaller than polydispersity_bound are
+        replaced by polydispersity_bound, because the calculation divides by
+        the polydispersity (results should not be changed significantly).
 
         """
         wavelen = sc.Quantity(wavelength.to_numpy(), sc.LENGTH_UNIT)
@@ -490,7 +487,8 @@ class SphereDistribution:
 
         # t is a measure of the width of the Schulz distribution, and
         # pdi is the polydispersity index
-        t = np.abs(1/(self.pdi**2)) - 1
+        pdi = np.maximum(self.pdi, polydispersity_bound)
+        t = np.abs(1/(pdi**2)) - 1
 
         # define the range of diameters of the size distribution
         # (all of the below will be in preferred units)

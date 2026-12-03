@@ -374,7 +374,21 @@ class Polydisperse(StructureFactor):
 
     """
 
-    def __init__(self, volume_fraction, sphere_dist):
+    def __init__(self, volume_fraction, sphere_dist,
+                 polydispersity_bound=1e-5):
+        """
+        Parameters
+        ----------
+        volume_fraction : array-like
+            volume fraction of all the particles or voids in matrix
+        sphere_dist : `sc.SphereDistribution` object
+            distribution of spheres to model
+        polydispersity_bound : float (default 1e-5)
+            Polydispersities smaller than this value are replaced by it,
+            because the formulae of [1]_ are not defined for a polydispersity
+            of zero (results should not change significantly).
+
+        """
         # this structure factor vectorizes over volume_fraction and wavelength,
         # but calculation does not use DataArrays. So we keep volume_fraction
         # as a numpy array
@@ -387,7 +401,7 @@ class Polydisperse(StructureFactor):
         # need diameters with units
         self.diameters = sphere_dist.diameters_q
 
-        self.pdi = sphere_dist.pdi
+        self.pdi = np.maximum(sphere_dist.pdi, polydispersity_bound)
 
     def fm(self, x, t, tm, m):
         """Evaluates the function in eq. 25 of [1]_, which is used to integrate

@@ -433,9 +433,13 @@ class TestSphereDistribution():
                                    coords={sc.Coord.SPECIES: np.arange(2)})
         xr.testing.assert_equal(dist.outer_radii, outer_radii)
 
-        # zero polydispersity for species 2 should have been replaced with
-        # finite polydispersity
-        assert_equal(dist.pdi, [pdi[0], dist.polydispersity_bound])
+        # zero polydispersity for species 2 should be stored as given
+        assert_equal(dist.pdi, pdi)
+
+        # polydispersities must be nonnegative
+        with pytest.raises(ValueError, match=r"nonnegative"):
+            dist = sc.SphereDistribution([sphere1, sphere2],
+                                         concentrations, [0.15, -0.1])
 
         # more species than concentrations or polydispersities
         with pytest.raises(ValueError, match=r"one concentration and one"):
@@ -526,8 +530,7 @@ class TestSphereDistribution():
         One species has polydispersity p = 1, for which the Schulz
         distribution is exponential, f(d) = exp(-d/<d>)/<d>, and
         <d^3> = 3! <d>^3 = 6 <d>^3. The other is monodisperse, so
-        <d^3> = <d>^3 (to within 3e-10; see test_number_density in
-        test_model.py).
+        <d^3> = <d>^3.
 
         """
         phi = np.array([0.1, 0.5])
@@ -542,9 +545,8 @@ class TestSphereDistribution():
         expected = phi/(np.pi/6 * np.sum(concentrations * mean_cubed_diameter))
 
         rho = dist.number_density(phi)
-        # the monodisperse species is at the lower bound on the
-        # polydispersity, 1e-5, which contributes a relative error of 3e-10
-        assert_allclose(rho.to("um^(-3)").magnitude, expected, rtol=1e-8)
+        # differences come only from roundoff
+        assert_allclose(rho.to("um^(-3)").magnitude, expected, rtol=1e-12)
 
 
 class TestSchulzQuadrature():
