@@ -127,7 +127,7 @@ class PercusYevick(StructureFactor):
     ----------
     volume_fraction : array-like
         volume fraction of particles or voids in matrix
-    ql_cutoff : float (optional)
+    ql_cutoff : float (optional, default 0.06)
         ql below which an approximate solution is used
 
     Notes
@@ -138,6 +138,12 @@ class PercusYevick(StructureFactor):
     calculate the structure factor at ql values below `ql_cutoff`. The
     derivation of the approximate solution is in the docstring for the
     `approximate_dcf()` method.
+
+    The analytical solution loses precision as ql decreases, while the Taylor
+    expansion loses precision as ql increases. Compared to a calculation with
+    60 significant digits, their errors are about equal near ql = 0.06 for
+    volume fractions between 0.01 and 0.6, where both are at most about 1e-8.
+    We therefore use 0.06 as the default cutoff.
 
     This code is fully vectorized, so you can feed it arrays for
     both ql and phi and it will produce a 2D output (see Examples).
@@ -163,7 +169,7 @@ class PercusYevick(StructureFactor):
 
     """
 
-    def __init__(self, volume_fraction, ql_cutoff=0.01):
+    def __init__(self, volume_fraction, ql_cutoff=0.06):
         # convert volume fraction to DataArray so that calculations will
         # vectorize easily
         phi = np.atleast_1d(volume_fraction)

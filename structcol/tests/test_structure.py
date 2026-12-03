@@ -129,6 +129,61 @@ class TestStructureFactor():
         assert_almost_equal(s.sel(ql=0.1).to_numpy(),
                             s_approx.sel(ql=0.1).to_numpy())
 
+    def test_percus_yevick_small_ql(self):
+        """The Percus-Yevick structure factor should be accurate on both sides
+        of the cutoff between the analytical solution and the Taylor expansion
+        of the direct correlation function.
+
+        The reference values were calculated by evaluating the analytical
+        solution (eqs. 1, 3-6 of Xiao et al. 2021; see the PercusYevick
+        docstring) with 60 significant digits, using mpmath:
+
+            import mpmath as mp
+            mp.mp.dps = 60
+
+            def s_py(phi, x):
+                phi, x = mp.mpf(phi), mp.mpf(x)
+                alpha = (1 + 2*phi)**2/(1 - phi)**4
+                beta = -6*phi*(1 + phi/2)**2/(1 - phi)**4
+                gamma = phi*(1 + 2*phi)**2/(2*(1 - phi)**4)
+                rho_c = (-24*phi/x**6
+                         * (x*mp.sin(x)*(x**2*(alpha + 2*beta + 4*gamma)
+                                         - 24*gamma)
+                            - 2*x**2*beta
+                            - mp.cos(x)*(x**4*(alpha + beta + gamma)
+                                         - 2*x**2*(beta + 6*gamma)
+                                         + 24*gamma)
+                            + 24*gamma))
+                return 1/(1 - rho_c)
+
+            s_expected = [[float(s_py(phi, ql)) for ql in
+                           ["0.02", "0.04", "0.05", "0.07", "0.1"]]
+                          for phi in ["0.1", "0.3", "0.5"]]
+
+        At 60 digits, the cancellation that makes the analytical solution
+        imprecise in double precision at small ql has no effect.
+
+        """
+        phi = np.array([0.1, 0.3, 0.5])
+        ql = np.array([0.02, 0.04, 0.05, 0.07, 0.1])
+        s_expected = [[0.45563445428307, 0.4556628179040986,
+                       0.45568409137959676, 0.455740823830964,
+                       0.4558613956621554],
+                      [0.09379193337498455, 0.09380054660476478,
+                       0.09380700712252475, 0.09382423766536466,
+                       0.09386086462423945],
+                      [0.015625449226321947, 0.015626796996155903,
+                       0.015627807912987, 0.015630504066120203,
+                       0.015636235202705025]]
+
+        s = sc.structure.PercusYevick(phi)(ql)
+
+        # with the default cutoff, the error on either side of the cutoff is
+        # at most about 1e-8 for volume fractions between 0.01 and 0.6 (see
+        # the PercusYevick docstring)
+        assert_allclose(s.transpose(sc.Coord.VOLFRAC, ...).to_numpy(),
+                        s_expected, atol=2e-8)
+
     def test_paracrystal(self):
         """Tests the object version of the paracrystalline structure factor
         """
