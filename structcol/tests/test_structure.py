@@ -378,8 +378,8 @@ class TestPercusYevickMixture():
         s_ij = sc.structure.PercusYevickMixture(phi,
                                                 sc.Quantity([0.2, 0.2], "um"),
                                                 x)(qd).squeeze()
-        s_total = (np.sqrt(np.outer(x, x)) * s_ij).sum((sc.Coord.SPECIES,
-                                                        sc.Coord.SPECIES2))
+        s_total = (np.sqrt(np.outer(x, x)) * s_ij).sum((sc.Coord.SIZEIDX,
+                                                        sc.Coord.SIZEIDX2))
 
         # roundoff in PercusYevickMixture is below 1e-10 for qd >= 0.05
         assert_allclose(s_total.to_numpy(), s.to_numpy(), atol=1e-9)
@@ -450,15 +450,15 @@ class TestPercusYevickMixture():
 
     def test_dimensions(self):
         """Partial structure factors should broadcast over wavevectors and
-        volume fractions and have the species dimensions last."""
+        volume fractions and have the size-index dimensions last."""
         phi = np.array([0.2, 0.4])
         ql = xr.DataArray(np.linspace(1, 50, 7), dims="q")
         d = sc.Quantity([0.2, 0.05], "um")
         s_ij = sc.structure.PercusYevickMixture(phi, d, [0.5, 0.5])(ql)
-        assert s_ij.dims == ("q", sc.Coord.VOLFRAC, sc.Coord.SPECIES,
-                             sc.Coord.SPECIES2)
+        assert s_ij.dims == ("q", sc.Coord.VOLFRAC, sc.Coord.SIZEIDX,
+                             sc.Coord.SIZEIDX2)
         assert s_ij.shape == (7, 2, 2, 2)
-        # partial structure factors are symmetric in the species
+        # partial structure factors are symmetric in the size indices
         assert_allclose(s_ij.to_numpy(),
                         np.swapaxes(s_ij.to_numpy(), -1, -2), atol=1e-12)
 

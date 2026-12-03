@@ -637,30 +637,31 @@ class Polydisperse(StructureFactor):
 class PercusYevickMixture(StructureFactor):
     """Partial structure factors of a mixture of hard spheres.
 
-    The mixture consists of discrete species of hard spheres, each with its own
-    diameter and number fraction. The partial structure factors S_ij(q)
-    describe the correlations between the centers of spheres of species i and
-    j. They are calculated from the analytical solution of the
-    multicomponent Ornstein-Zernike equation in the Percus-Yevick closure [1]_,
-    following the formulation in Appendix A of [2]_.
+    The mixture consists of hard spheres with diameters d_i and number
+    fractions x_i, where i is an index over sizes. The partial structure
+    factors S_ij(q) describe the correlations between the centers of spheres
+    with size indices i and j. They are calculated from the analytical solution
+    of the multicomponent Ornstein-Zernike equation in the Percus-Yevick
+    closure [1]_, following the formulation in Appendix A of [2]_.
 
     A polydisperse species can be represented by discretizing its size
-    distribution into species with different diameters.
+    distribution. The same diameter can appear at more than one size index --
+    for example if spheres of the same diameter belong to species with
+    different refractive indices.
 
     Unlike other structure factors, this one's `calculate()` method returns a
     matrix of partial structure factors rather than a single structure factor.
     The wavevector is nondimensionalized by the number-averaged diameter
-    <d> = sum_i x_i d_i, where x_i is the number fraction of species i, so that
-    ql = q <d>.
+    <d> = sum_i x_i d_i, so that ql = q <d>.
 
     Attributes
     ----------
     volume_fraction : np.array
         total volume fraction of all the spheres
     diameter_array : np.array
-        diameter of each species, divided by the number-averaged diameter
+        diameter at each size index, divided by the number-averaged diameter
     conc_array : np.array
-        number fraction of each species
+        number fraction at each size index
     lengthscale : structcol.Quantity [length]
         number-averaged diameter, used to nondimensionalize q
 
@@ -694,9 +695,9 @@ class PercusYevickMixture(StructureFactor):
         volume_fraction : array-like
             total volume fraction of all the spheres
         diameters : array-like (structcol.Quantity [length])
-            diameter of each species
+            diameter at each size index
         number_fractions : array-like
-            number fraction of each species. Must sum to 1.
+            number fraction at each size index. Must sum to 1.
 
         """
         phi = np.atleast_1d(volume_fraction)
@@ -729,9 +730,9 @@ class PercusYevickMixture(StructureFactor):
 
         Returns
         -------
-        `xr.DataArray` (dims=..., volume_fraction, species, species2)
-            partial structure factors S_ij(q), where the "species" dimension
-            is i and the "species2" dimension is j
+        `xr.DataArray` (dims=..., volume_fraction, size_index, size_index_2)
+            partial structure factors S_ij(q), where the "size_index" dimension
+            is i and the "size_index_2" dimension is j
 
         """
         # all lengths below are in units of the number-averaged diameter, and
@@ -768,7 +769,7 @@ class PercusYevickMixture(StructureFactor):
         constant_1minx3_2 = constant_1minx3**2
         constant_1minx3_3 = constant_1minx3**3
 
-        # constants that don't depend on the choice of species i and j or value
+        # constants that don't depend on the size indices i and j or value
         # of q. Shape (n_phi, 1, 1)
         # equation 21 in [2]
         beta_0 = ((9.0 * xi_2**2 + 3.0 * xi_1 * constant_1minx3)
@@ -781,7 +782,7 @@ class PercusYevickMixture(StructureFactor):
                    / constant_1minx3_2)
         a_2 = np.sum(a_array**2 * conc_array * rho, axis=-1, keepdims=True)
 
-        # calculate terms that depend on the choice of species i and j
+        # calculate terms that depend on the size indices i and j
         # broadcast d_i in shape (n, 1) and d_j in shape
         # (1, n) so that multiplication/addition gives
         # matrix with shape (n, n)
@@ -874,13 +875,13 @@ class PercusYevickMixture(StructureFactor):
         I_mat = np.broadcast_to(identity, matrix_inverse_batch.shape)
         S_q_matrix = np.linalg.solve(matrix_inverse_batch, I_mat)
 
-        species = np.arange(n)
+        size_index = np.arange(n)
         return xr.DataArray(S_q_matrix,
-                            dims=q_da.dims + (sc.Coord.SPECIES,
-                                              sc.Coord.SPECIES2),
+                            dims=q_da.dims + (sc.Coord.SIZEIDX,
+                                              sc.Coord.SIZEIDX2),
                             coords={**q_da.coords,
-                                    sc.Coord.SPECIES: species,
-                                    sc.Coord.SPECIES2: species})
+                                    sc.Coord.SIZEIDX: size_index,
+                                    sc.Coord.SIZEIDX2: size_index})
 
 
 def _xi_x(diameter_array, conc_array, rho, x):
