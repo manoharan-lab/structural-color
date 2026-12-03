@@ -437,10 +437,44 @@ class TestSphereDistribution():
         # finite polydispersity
         assert_equal(dist.pdi, [pdi[0], dist.polydispersity_bound])
 
-        # at the moment, works only with one or two species, not more
-        with pytest.raises(ValueError, match=r"Can only handle one or two"):
+        # more species than concentrations or polydispersities
+        with pytest.raises(ValueError, match=r"one concentration and one"):
             dist = sc.SphereDistribution([sphere1, sphere2, sphere1],
-                                                  concentrations, pdi)
+                                         concentrations, pdi)
+
+    def test_spheredistribution_multispecies(self):
+        """Tests that construction with more than two species works, including
+        when there are species with zero concentration.
+
+        """
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(r, "nm"))
+                   for r in [50, 100, 150]]
+
+        # three species, with concentrations that sum to 1 only to within
+        # roundoff (0.7 + 0.2 + 0.1 = 0.9999999999999999)
+        dist = sc.SphereDistribution(spheres, [0.7, 0.2, 0.1],
+                                     [0.1, 0.2, 0.3])
+        assert dist.num_species == 3
+        assert_equal(dist.concentrations, [0.7, 0.2, 0.1])
+        assert_equal(dist.pdi, [0.1, 0.2, 0.3])
+
+        # a species with zero concentration is kept, and contributes nothing
+        # (here, to the number density)
+        dist = sc.SphereDistribution(spheres, [0.6, 0.0, 0.4],
+                                     [0.1, 0.2, 0.3])
+        assert dist.num_species == 3
+        assert_equal(dist.concentrations, [0.6, 0.0, 0.4])
+        dist_without = sc.SphereDistribution([spheres[0], spheres[2]],
+                                             [0.6, 0.4], [0.1, 0.3])
+        assert_allclose(dist.number_density(0.5).to("um^(-3)").magnitude,
+                        dist_without.number_density(0.5)
+                        .to("um^(-3)").magnitude, rtol=1e-14)
+
+        # there must be one concentration and one polydispersity per sphere
+        with pytest.raises(ValueError, match=r"one concentration and one"):
+            sc.SphereDistribution(spheres[0], [1.0, 0.0], 0.1)
+        with pytest.raises(ValueError, match=r"one concentration and one"):
+            sc.SphereDistribution(spheres[0], 1.0, [0.1, 0.1])
 
     def test_spheredistribution_formfactor(self):
         concentrations = [0.5, 0.5]

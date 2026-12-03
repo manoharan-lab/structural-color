@@ -373,6 +373,14 @@ class TestModel():
         assert_allclose(poly_model.number_density.to("um^(-3)").magnitude,
                         rho_hs.to("um^(-3)").magnitude/6, rtol=1e-12)
 
+    def test_polydispersehardspheres_species_limit(self):
+        """PolydisperseHardSpheres handles only one or two species"""
+        dist = sc.SphereDistribution([self.ps_sphere]*3, [0.5, 0.3, 0.2],
+                                     [0.1, 0.1, 0.1])
+        with pytest.raises(ValueError, match=r"one or two species"):
+            sc.model.PolydisperseHardSpheres(dist, 0.5, sc.index.water,
+                                             sc.index.vacuum)
+
     def test_differential_cross_section(self):
         """Test that the differential cross sections for non-core-shell
         particles and core-shells are the same at low volume fractions,

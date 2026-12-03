@@ -343,6 +343,10 @@ class PolydisperseHardSpheres(FormStructureModel):
     """
     def __init__(self, sphere_dist, volume_fraction, index_matrix,
                  index_medium):
+        if sphere_dist.num_species > 2:
+            raise ValueError("PolydisperseHardSpheres can only handle one or "
+                             "two species")
+
         self.sphere_dist = sphere_dist
         self.index_matrix = index_matrix
 

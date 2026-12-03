@@ -347,24 +347,23 @@ class Sphere(Particle):
 class SphereDistribution:
     """Class to describe a continuous size distribution of spheres.
 
-    Can handle one or two species. If two species, each species can have its
-    own polydispersity index.
+    Can handle any number of species. Each species has its own mean size,
+    refractive index, number fraction, and polydispersity, and its sizes
+    follow a Schulz distribution.
 
     Attributes
     ----------
     spheres : array-like of sc.Sphere objects
         Species of spherical particles that make up the structure.  Each size
-        represents the mean size of a distribution.  If monospecies, should
-        contain only one element.
-    concentrations : 2-element array (structcol.Quantity [dimensionless])
-        Number fractions of each species. For example, a system composed of 90
-        A particles and 10 B particles would have c = [0.9, 0.1]. For
-        polydisperse monospecies systems, specify the concentration as [1.0,
-        0.0].
-    polydispersities : 2-element array (structcol.Quantity [dimensionless])
-        Polydispersity index of each species if the system is polydisperse.
-        For polydisperse monospecies systems, specify the pdi as a 2-element
-        array with repeating values (for example, [0.01, 0.01]).
+        represents the mean size of a distribution.
+    concentrations : array-like (structcol.Quantity [dimensionless])
+        Number fractions of each species, which must sum to 1. For example, a
+        system composed of 90 A particles and 10 B particles would have
+        c = [0.9, 0.1]. Must have one element for each sphere. Species with
+        zero concentration are kept and contribute nothing.
+    polydispersities : array-like (structcol.Quantity [dimensionless])
+        Polydispersity index of each species. Must have one element for each
+        sphere.
     polydispersity_bound : float (default 1e-5)
         Lower bound on the polydispersity (polydispersity of zero will lead to
         errors)
@@ -372,48 +371,27 @@ class SphereDistribution:
     def __init__(self, spheres, concentrations, polydispersities,
                  polydispersity_bound = 1e-5):
         self.spheres = np.atleast_1d(spheres)
-        if len(self.spheres) > 2:
-            raise ValueError("Can only handle one or two species")
-
-        self.diameters = []
-        for sphere in self.spheres:
-            self.diameters = self.diameters + [sphere.outer_diameter]
-        self.diameters = np.array(self.diameters)
+        self.num_species = len(self.spheres)
 
         if isinstance(concentrations, sc.Quantity):
             concentrations = concentrations.to('').magnitude
-        concentrations = np.atleast_1d(concentrations)
+        concentrations = np.atleast_1d(concentrations).astype(float)
         if isinstance(polydispersities, sc.Quantity):
             polydispersities = polydispersities.to('').magnitude
-        polydispersities = np.atleast_1d(polydispersities)
+        polydispersities = np.atleast_1d(polydispersities).astype(float)
 
-        if (len(self.spheres) > len(concentrations)
-            or len(self.spheres) > len(polydispersities)):
-            raise ValueError("Too many species specified")
+        if (len(concentrations) != self.num_species
+            or len(polydispersities) != self.num_species):
+            raise ValueError("Must specify one concentration and one "
+                             "polydispersity for each sphere")
 
-        # detect single species
-        if np.any(concentrations == 1):
-            if len(concentrations) > 1:
-                if len(self.spheres) > 1:
-                    self.spheres = self.spheres[concentrations == 1]
-                    self.diameters = self.diameters[concentrations == 1]
-                if len(polydispersities > 1):
-                    polydispersities = polydispersities[concentrations == 1]
-            concentrations = concentrations[concentrations == 1]
-
-        self.num_species = len(self.spheres)
-
-        if len(self.diameters) == 1 and len(concentrations) > 1:
-            raise ValueError("Concentration overspecified; should be a "
-                             "scalar equal to 1 for a single species")
-        if np.sum(concentrations) != 1.0:
+        if not np.isclose(np.sum(concentrations), 1.0):
             raise ValueError("Concentrations must sum to 1")
+
         self.concentrations = concentrations
 
-        if not np.isscalar(polydispersities):
-            if len(self.diameters) == 1 and len(polydispersities) > 1:
-                raise ValueError("Polydispersity overspecified; only one "
-                                 "value is needed for a single species")
+        self.diameters = np.array([sphere.outer_diameter
+                                   for sphere in self.spheres])
 
         # if the pdi is zero, assume it's very small (we get the same results)
         # because otherwise we get a divide by zero error
