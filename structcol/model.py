@@ -66,6 +66,51 @@ class Model:
         """
         raise NotImplementedError
 
+    def scattering_cross_section(self, diff_cscat):
+        """Calculate scattering cross-section by integrating the differential
+        cross-section over all solid angles.
+
+        Parameters
+        ----------
+        diff_cscat : `xr.DataArray`
+            Differential scattering cross-sections, as returned by the
+            `differential_cross_section()` method
+
+        Returns
+        -------
+        `xr.DataArray` :
+            scattering cross-section
+
+        """
+        cscat = _integrate_intensity(diff_cscat)
+
+        return cscat
+
+    def phase_function(self, diff_cscat):
+        """Calculate phase function based on the differential scattering
+        cross-section.
+
+        Parameters
+        ----------
+        diff_cscat : `xr.DataArray`
+            Differential scattering cross-sections, as returned by
+            the `differential_cross_section()` method
+
+        Returns
+        -------
+        `xr.DataArray`
+            phase function (normalized differential scattering cross-section)
+            for unpolarized light.
+
+        Notes
+        -----
+        The phase function is the differential scattering cross-section
+        (summed over both components) divided by the scattering cross section.
+
+        """
+        cscat_total = self.scattering_cross_section(diff_cscat)
+        return diff_cscat.loc["total"] / cscat_total
+
 
 class FormStructureModel(Model):
     """Class for defining a model in which scattering is calculated from the
@@ -204,52 +249,6 @@ class FormStructureModel(Model):
             diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
 
         return diff_cscat
-
-    def scattering_cross_section(self, diff_cscat):
-        """Calculate scattering cross-section, including contributions from
-        both form and structure factors.
-
-        Parameters
-        ----------
-        diff_cscat : `xr.DataArray`
-            Differential scattering cross-sections, as returned by
-            `FormStructureModel.differential_cross_section()` method
-
-        Returns
-        -------
-        `xr.DataArray` :
-            scattering cross-section
-
-        """
-        cscat = _integrate_intensity(diff_cscat)
-
-        return cscat
-
-    def phase_function(self, diff_cscat):
-        """Calculate phase function based on the differential scattering
-        cross-section.
-
-        Parameters
-        ----------
-        diff_cscat : `xr.DataArray`
-            Differential scattering cross-sections, as returned by
-            `FormStructureModel.differential_cross_section()` method
-
-        Returns
-        -------
-        `xr.DataArray`
-            phase function (normalized differential scattering cross-section)
-            for unpolarized light.
-
-
-        Notes
-        -----
-        The phase function is the differential scattering cross-section
-        (summed over both components) divided by the scattering cross section.
-
-        """
-        cscat_total = self.scattering_cross_section(diff_cscat)
-        return diff_cscat.loc["total"] / cscat_total
 
     @property
     def number_density(self):
