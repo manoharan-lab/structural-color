@@ -347,15 +347,31 @@ class TestModel():
         rho_hs = hs_model.number_density
         assert rho_hs.magnitude == rho_fs.magnitude
 
-        # now for polydisperse model (single species)
-        pdi = 0.15
+        # now for polydisperse model (single species). In the limit of small
+        # polydispersity, the number density should approach that of the
+        # monodisperse system. The relative difference is about 3 p^2, which
+        # is 3e-10 at the smallest polydispersity SphereDistribution allows
+        # (1e-5)
+        pdi = 1e-5
         sphere_dist = sc.SphereDistribution(self.ps_sphere, 1.0, pdi)
         poly_model = sc.model.PolydisperseHardSpheres(sphere_dist,
                                                       volume_fraction,
                                                       index_matrix,
                                                       index_medium)
         rho_poly = poly_model.number_density
-        assert rho_poly.magnitude == rho_hs.magnitude
+        assert_allclose(rho_poly.to("um^(-3)").magnitude,
+                        rho_hs.to("um^(-3)").magnitude, rtol=1e-8)
+
+        # At p = 1, the Schulz distribution is exponential,
+        # f(d) = exp(-d/<d>)/<d>, for which <d^3> = 3! <d>^3 = 6 <d>^3. The
+        # number density should therefore be 1/6 of the monodisperse value.
+        sphere_dist = sc.SphereDistribution(self.ps_sphere, 1.0, 1.0)
+        poly_model = sc.model.PolydisperseHardSpheres(sphere_dist,
+                                                      volume_fraction,
+                                                      index_matrix,
+                                                      index_medium)
+        assert_allclose(poly_model.number_density.to("um^(-3)").magnitude,
+                        rho_hs.to("um^(-3)").magnitude/6, rtol=1e-12)
 
     def test_differential_cross_section(self):
         """Test that the differential cross sections for non-core-shell
@@ -1358,7 +1374,11 @@ def test_reflection_polydispersity():
     g3_before = -0.635630839621477
     g4_before = -0.6356308390717892
     lstar3_before = sc.Quantity(0.0002005604473366244, "mm")
-    lstar4_before = sc.Quantity(0.00020056044751316733, "mm")
+    # lstar4_before changed by 3e-10 (relative) when
+    # SphereDistribution.number_density() started using the mean cubed
+    # diameter of the Schulz distribution. Here the polydispersity is the
+    # lower bound of 1e-5, for which <d^3>/<d>^3 = 1 + 3e-10.
+    lstar4_before = sc.Quantity(0.0002005604475733354, "mm")
 
     rtol = 1e-13
     assert_allclose(refl3.reflectance, refl3_before)

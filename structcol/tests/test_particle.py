@@ -485,6 +485,33 @@ class TestSphereDistribution():
         monoff = sphere1.form_factor(wavelength, thetas, index_external)
         xr.testing.assert_allclose(polyff, monoff)
 
+    def test_spheredistribution_number_density(self):
+        """Tests that the number density of a mixture is the total volume
+        fraction divided by the mean sphere volume, pi/6 sum_s c_s <d_s^3>.
+
+        One species has polydispersity p = 1, for which the Schulz
+        distribution is exponential, f(d) = exp(-d/<d>)/<d>, and
+        <d^3> = 3! <d>^3 = 6 <d>^3. The other is monodisperse, so
+        <d^3> = <d>^3 (to within 3e-10; see test_number_density in
+        test_model.py).
+
+        """
+        phi = np.array([0.1, 0.5])
+        small = sc.Sphere(sc.index.polystyrene, sc.Quantity("50 nm"))
+        large = sc.Sphere(sc.index.polystyrene, sc.Quantity("150 nm"))
+        concentrations = np.array([0.7, 0.3])
+        dist = sc.SphereDistribution([small, large], concentrations,
+                                     [1.0, 0.0])
+
+        mean_d = np.array([0.1, 0.3])  # um
+        mean_cubed_diameter = mean_d**3 * np.array([6, 1])
+        expected = phi/(np.pi/6 * np.sum(concentrations * mean_cubed_diameter))
+
+        rho = dist.number_density(phi)
+        # the monodisperse species is at the lower bound on the
+        # polydispersity, 1e-5, which contributes a relative error of 3e-10
+        assert_allclose(rho.to("um^(-3)").magnitude, expected, rtol=1e-8)
+
 
 class TestSchulzQuadrature():
     """Tests for the discretization of the Schulz distribution"""

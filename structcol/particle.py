@@ -449,20 +449,37 @@ class SphereDistribution:
         return self.diameters * self.spheres[0].current_units
 
     def number_density(self, volume_fraction):
-        """General number density formula for binary systems; converges to
-        monospecies formula when the concentration of either particle is zero.
+        """Calculate the total number density of spheres of all species.
+
+        Parameters
+        ----------
+        volume_fraction : float or array-like
+            total volume fraction of all the spheres
+
+        Returns
+        -------
+        structcol.Quantity [1/length^3]
+            number density
+
+        Notes
+        -----
+        The number density is rho = phi/(pi/6 sum_s c_s <d_s^3>), where c_s is
+        the number fraction (concentration) of species s and <d_s^3> is the
+        mean cubed diameter of its Schulz distribution. For a Schulz
+        distribution with mean diameter <d> and polydispersity p,
+
+            <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2,
+
+        where t = (1 - p^2)/p^2 (see `structcol.model.size_distribution()`).
+        This follows from the moments of the gamma distribution, since
+        (t+1) d/<d> is gamma-distributed with shape parameter t+1.
 
         """
-        radius = self.diameters_q/2.0
-        if self.num_species == 1:
-            rho = self.spheres[0].number_density(volume_fraction)
-        else:
-            term1 = 1 / (radius[0] ** 3 + radius[1] ** 3
-                         * self.concentrations[1]/self.concentrations[0])
-            term2 = 1 / (radius[1] ** 3 + radius[0] ** 3
-                         * self.concentrations[0]/self.concentrations[1])
-            rho = 3.0 * volume_fraction / (4.0 * np.pi) * (term1 + term2)
-        return rho
+        t = (1 - self.pdi**2)/self.pdi**2
+        mean_cubed_diameter = (self.diameters_q**3
+                               * (t + 2)*(t + 3)/(t + 1)**2)
+        return volume_fraction / (np.pi/6 * np.sum(self.concentrations
+                                                   * mean_cubed_diameter))
 
     def form_factor(self, wavelength, thetas, index_external,
                     phis=None,
