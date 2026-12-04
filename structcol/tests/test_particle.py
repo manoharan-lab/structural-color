@@ -480,6 +480,118 @@ class TestSphereDistribution():
         with pytest.raises(ValueError, match=r"one concentration and one"):
             sc.SphereDistribution(spheres[0], 1.0, [0.1, 0.1])
 
+    def test_spheredistribution_volume_fraction(self):
+        """Tests that volume fractions of the species are proportional to the
+        number fraction of each species times its mean cubed diameter.
+
+        """
+        sphere_small = sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm"))
+        sphere_large = sc.Sphere(sc.index.fused_silica,
+                                 sc.Quantity(100, "nm"))
+
+        # equal numbers of monodisperse spheres whose diameters differ by a
+        # factor of 2 have volumes in the ratio 1:8. The tolerances in this
+        # test allow for roundoff in a few arithmetic operations
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [0.5, 0.5],
+                                     [0, 0])
+        vf = dist.volume_fraction()
+        assert vf.dims == (sc.Coord.MAT,)
+        assert_allclose(vf.to_numpy(), [1/9, 8/9], rtol=1e-14)
+
+        # the mean cubed diameter of an exponential distribution
+        # (polydispersity 1) is 6 times the cube of the mean diameter, so
+        # equal numbers of monodisperse spheres and exponentially distributed
+        # spheres with the same mean diameter have volumes in the ratio 1:6
+        dist = sc.SphereDistribution([sphere_small, sphere_small], [0.5, 0.5],
+                                     [0, 1])
+        assert_allclose(dist.volume_fraction().to_numpy(), [1/7, 6/7],
+                        rtol=1e-14)
+
+        # with a total volume fraction, the species volume fractions should
+        # be scaled by it, and the matrix should fill the remaining volume
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [0.5, 0.5],
+                                     [0, 0])
+        phi = np.array([0.3, 0.5])
+        vf = dist.volume_fraction(phi)
+        assert vf.dims == (sc.Coord.VOLFRAC, sc.Coord.MAT)
+        assert_allclose(vf.to_numpy(),
+                        [[0.3/9, 0.3*8/9, 0.7], [0.5/9, 0.5*8/9, 0.5]],
+                        rtol=1e-14)
+
+        # a species with zero concentration should occupy no volume
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [1.0, 0.0],
+                                     [0.1, 0.2])
+        assert_equal(dist.volume_fraction(0.5).to_numpy(), [[0.5, 0, 0.5]])
+
+    def test_spheredistribution_effective_index(self):
+        """The effective index of a distribution should reduce to that of a
+        single sphere when the species have the same index or when only one
+        species is present.
+
+        """
+        index_matrix = sc.index.water
+        wavelen = sc.Quantity([400, 500, 600], "nm")
+        phi = np.array([0.2, 0.5])
+        sphere1 = sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm"))
+        sphere2 = sc.Sphere(sc.index.polystyrene, sc.Quantity(150, "nm"))
+        sphere3 = sc.Sphere(sc.index.fused_silica, sc.Quantity(150, "nm"))
+        n_single = sc.EffectiveIndex.from_particle(sphere1, phi,
+                                                   index_matrix)(wavelen)
+
+        # The effective index is found by solving the Bruggeman equation
+        # numerically from the same initial guess. Splitting one material into
+        # two with the same index, or adding one with zero volume fraction,
+        # changes the equation only by roundoff, so the solutions should agree
+        # to near machine precision
+        for dist in [sc.SphereDistribution([sphere1, sphere2], [0.7, 0.3],
+                                           [0.1, 0]),
+                     sc.SphereDistribution([sphere1, sphere3], [1.0, 0.0],
+                                           [0.1, 0])]:
+            n_eff = sc.EffectiveIndex.from_particle(dist, phi,
+                                                    index_matrix)(wavelen)
+            assert_allclose(n_eff.to_numpy(), n_single.to_numpy(),
+                            rtol=1e-12)
+
+        # with species of different indices, the effective index should lie
+        # between those of the single-species systems
+        dist = sc.SphereDistribution([sphere1, sphere3], [0.5, 0.5], [0, 0])
+        n_eff = sc.EffectiveIndex.from_particle(dist, phi,
+                                                index_matrix)(wavelen)
+        n_silica = sc.EffectiveIndex.from_particle(sphere3, phi,
+                                                   index_matrix)(wavelen)
+        assert np.all(n_eff.real < n_single.real)
+        assert np.all(n_eff.real > n_silica.real)
+
+    def test_spheredistribution_n(self):
+        """n of each species should be indexed by species and match the
+        n of the corresponding sphere.
+
+        """
+        wavelen = sc.Quantity([400, 500, 600], "nm")
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm")),
+                   sc.Sphere(sc.index.fused_silica, sc.Quantity(150, "nm"))]
+        dist = sc.SphereDistribution(spheres, [0.5, 0.5], [0.1, 0])
+        n = dist.n(wavelen)
+        assert n.dims == (sc.Coord.SPECIES, sc.Coord.WAVELEN)
+        for s, sphere in enumerate(spheres):
+            assert_equal(n.isel({sc.Coord.SPECIES: s}).to_numpy(),
+                         sphere.n(wavelen).to_numpy())
+
+    def test_spheredistribution_layered_not_implemented(self):
+        """Species-level optical properties are not yet implemented for
+        layered spheres.
+
+        """
+        layered = sc.Sphere([sc.index.vacuum, sc.index.polystyrene],
+                            sc.Quantity([0.15, 0.16], "um"))
+        dist = sc.SphereDistribution(layered, 1.0, 0.1)
+        with pytest.raises(NotImplementedError):
+            dist.volume_fraction(0.5)
+        with pytest.raises(NotImplementedError):
+            dist.index_list(sc.index.water)
+        with pytest.raises(NotImplementedError):
+            dist.n(sc.Quantity(400, "nm"))
+
     def test_spheredistribution_formfactor(self):
         concentrations = [0.5, 0.5]
         pdi = [0.1, 0.2]

@@ -364,6 +364,10 @@ class SphereDistribution:
     polydispersities : array-like (structcol.Quantity [dimensionless])
         Polydispersity index of each species. Must have one element for each
         sphere. A polydispersity of zero means the species is monodisperse.
+    mean_cubed_diameter : structcol.Quantity [length^3]
+        Mean cubed diameter <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2) of the Schulz
+        distribution of each species, where <d> is the mean diameter and p the
+        polydispersity of the Schulz distribution of each species
     """
     def __init__(self, spheres, concentrations, polydispersities):
         self.spheres = np.atleast_1d(spheres)
@@ -391,6 +395,21 @@ class SphereDistribution:
         self.diameters = np.array([sphere.outer_diameter
                                    for sphere in self.spheres])
         self.pdi = polydispersities
+
+        # For a Schulz distribution with mean diameter <d> and polydispersity p
+        # (the standard deviation divided by the mean),
+        #
+        #     <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2).
+        #
+        # This follows from writing <d^3> in terms of the mean, variance
+        # (p^2 <d>^2), and skewness (2p) of the distribution, which is a gamma
+        # distribution with shape parameter 1/p^2. Equivalently,
+        # <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2, where t = (1 - p^2)/p^2 (see
+        # `structcol.model.size_distribution()`), but the expression in terms
+        # of p also holds for a monodisperse species (p = 0).
+        p = self.pdi
+        self.mean_cubed_diameter = (self.diameters_q**3
+                                    * (1 + p**2) * (1 + 2*p**2))
 
     @property
     def outer_radii(self):
@@ -434,24 +453,106 @@ class SphereDistribution:
         -----
         The number density is rho = phi/(pi/6 sum_s c_s <d_s^3>), where c_s is
         the number fraction (concentration) of species s and <d_s^3> is the
-        mean cubed diameter of its Schulz distribution. For a Schulz
-        distribution with mean diameter <d> and polydispersity p (the standard
-        deviation divided by the mean),
-
-            <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2).
-
-        This follows from writing <d^3> in terms of the mean, variance
-        (p^2 <d>^2), and skewness (2p) of the distribution, which is a gamma
-        distribution with shape parameter 1/p^2. Equivalently,
-        <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2, where t = (1 - p^2)/p^2 (see
-        `structcol.model.size_distribution()`), but the expression in terms
-        of p also holds for a monodisperse species (p = 0).
+        mean cubed diameter of its Schulz distribution.
 
         """
-        p = self.pdi
-        mean_cubed_diameter = self.diameters_q**3 * (1 + p**2)*(1 + 2*p**2)
         return volume_fraction / (np.pi/6 * np.sum(self.concentrations
-                                                   * mean_cubed_diameter))
+                                                   * self.mean_cubed_diameter))
+
+    def volume_fraction(self, total_volume_fraction=None):
+        """Volume fraction of each species.
+
+        By default, returns the volume fraction of each species relative to
+        the total volume of all the spheres. If `total_volume_fraction` is
+        specified, the volume fractions are multiplied by this value, and a
+        final value of (1-total_volume_fraction) is appended, so that the
+        volume fractions sum to 1. Used with `index_list()` to calculate
+        effective indices, in the same way as `Sphere.volume_fraction()`.
+
+        Parameters
+        ----------
+        total_volume_fraction : float or array-like (optional)
+            total volume fraction of all the spheres
+
+        Returns
+        -------
+        `xr.DataArray` :
+            Volume fraction of each species (and of the matrix, if
+            `total_volume_fraction` is specified)
+
+        Notes
+        -----
+        The volume of species s is proportional to c_s <d_s^3>, where c_s is
+        its number fraction (concentration) and <d_s^3> is its mean cubed
+        diameter.
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Volume fractions of layered spheres in "
+                                      "a SphereDistribution are not yet "
+                                      "implemented")
+        volumes = self.concentrations * self.mean_cubed_diameter
+        vf = (volumes / np.sum(volumes)).magnitude
+        if total_volume_fraction is not None:
+            total_volume_fraction = np.atleast_1d(total_volume_fraction)
+            total_vf = total_volume_fraction[:, np.newaxis]
+            # rescale by total volume fraction and add the remaining
+            # non-particle volume fraction
+            vf = np.append(vf * total_vf, 1 - total_vf, axis=1)
+            vf = xr.DataArray(vf, coords={sc.Coord.VOLFRAC:
+                                          total_volume_fraction,
+                                          sc.Coord.MAT:
+                                          range(self.num_species+1)})
+        else:
+            vf = xr.DataArray(vf, coords={sc.Coord.MAT:
+                                          range(self.num_species)})
+
+        return vf
+
+    def index_list(self, index_matrix=None):
+        """List of the refractive indices of the species.
+
+        If `index_matrix` is specified, this Index is appended to the list.
+        Used with `volume_fraction()` to calculate effective indices, in the
+        same way as `Particle.index_list()`.
+
+        Parameters
+        ----------
+        index_matrix: `sc.Index` object
+            Index of the matrix surrounding the spheres
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Index lists of layered spheres in a "
+                                      "SphereDistribution are not yet "
+                                      "implemented")
+        index_list = [sphere.index for sphere in self.spheres]
+        if index_matrix is not None:
+            index_list.append(index_matrix)
+        return index_list
+
+    def n(self, wavelen):
+        """Calculate the index of each species as a function of vacuum
+        wavelength.
+
+        Parameters
+        ----------
+        wavelen : array-like [sc.Quantity]
+            wavelengths at which to calculate index of refraction
+
+        Returns
+        -------
+        xr.DataArray
+            Index of refraction of each species (dimension `sc.Coord.SPECIES`)
+            at each specified wavelength
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Indices of layered spheres in a "
+                                      "SphereDistribution are not yet "
+                                      "implemented")
+        n = sc.index._indexes_from_list(self.index_list(), wavelen)
+        return n.rename({sc.Coord.MAT: sc.Coord.SPECIES})
 
     def form_factor(self, wavelength, thetas, index_external,
                     phis=None,
