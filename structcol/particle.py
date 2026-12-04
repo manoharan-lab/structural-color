@@ -554,6 +554,84 @@ class SphereDistribution:
         n = sc.index._indexes_from_list(self.index_list(), wavelen)
         return n.rename({sc.Coord.MAT: sc.Coord.SPECIES})
 
+    def discretize(self, num_sizes=16):
+        """Discretizes the size distributions of all the species.
+
+        The size distribution of each polydisperse species is discretized into
+        `num_sizes` diameters using Gauss-Laguerre quadrature (see
+        `schulz_quadrature()`). Each monodisperse species contributes a single
+        diameter. The result can be used to calculate partial structure factors
+        (see `structcol.structure.PercusYevickMixture`).
+
+        Parameters
+        ----------
+        num_sizes : int (default 16)
+            number of discrete sizes for each polydisperse species. The default
+            is adequate when p x is less than about 1, where p is the
+            polydispersity and x is the size parameter of the mean diameter at
+            the shortest wavelength of interest (see Notes).
+
+        Returns
+        -------
+        `xr.Dataset` (dims=size_index)
+            Diameter ("diameter") and number fraction ("number_fraction") of
+            each discretized component at each size index, with a coordinate
+            `sc.Coord.SPECIES` that gives the species at each size index. The
+            number fractions sum to 1. Attribute `sc.Attr.LENGTH_UNIT` of the
+            diameters gives their units.
+
+        Notes
+        -----
+        The quadrature reproduces the moments <d^n> of each distribution
+        exactly for n up to 2*num_sizes - 1, but quantities such as the
+        scattering amplitudes are not polynomials in d. How many sizes are
+        needed depends mainly on the spread of size parameters within each
+        species, p x, where p is the polydispersity and x = k<d>/2 is the size
+        parameter of the mean diameter, with k the wavevector in the effective
+        medium at the shortest wavelength of interest. For polystyrene spheres
+        in water at a volume fraction of 0.5, the differential and total
+        scattering cross sections calculated with the default of 16 sizes
+        differ from converged results by less than about 1e-5 (relative) for
+        p x up to 0.5, about 1e-4 for p x near 0.75, and up to 1e-3 for p x
+        near 1. Doubling the number of sizes reduces the error by one to two
+        orders of magnitude in these cases. For larger p x, for particles with
+        higher index contrast, or for other conditions, check convergence by
+        comparing results with num_sizes and 2*num_sizes.
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Discretization of layered spheres in "
+                                      "a SphereDistribution is not yet "
+                                      "implemented")
+        units = self.spheres[0].current_units
+        diameters, number_fractions, species = [], [], []
+        for s in range(self.num_species):
+            # monodisperse species have their diameter directly appended as a
+            # single discrete component
+            if self.pdi[s] == 0:
+                d = np.array([self.diameters[s]])
+                x = np.array([1.0])
+            # polydisperse species are discretized into size classes before
+            # their diameters are appended
+            else:
+                d, x = schulz_quadrature(self.diameters_q[s], self.pdi[s],
+                                         num_sizes)
+                d = d.to(units).magnitude
+            diameters.append(d)
+            number_fractions.append(self.concentrations[s] * x)
+            species.append(np.full(len(d), s))
+
+        species = np.concatenate(species)
+        coords = {sc.Coord.SIZEIDX: np.arange(len(species)),
+                  sc.Coord.SPECIES: (sc.Coord.SIZEIDX, species)}
+        diameter = xr.DataArray(np.concatenate(diameters),
+                                dims=sc.Coord.SIZEIDX, coords=coords,
+                                attrs={sc.Attr.LENGTH_UNIT: units})
+        number_fraction = xr.DataArray(np.concatenate(number_fractions),
+                                       dims=sc.Coord.SIZEIDX, coords=coords)
+        return xr.Dataset({"diameter": diameter,
+                           "number_fraction": number_fraction})
+
     def form_factor(self, wavelength, thetas, index_external,
                     phis=None,
                     polarization=mie.UNPOLARIZED,

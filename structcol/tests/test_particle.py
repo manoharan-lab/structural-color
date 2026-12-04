@@ -592,6 +592,59 @@ class TestSphereDistribution():
         with pytest.raises(NotImplementedError):
             dist.n(sc.Quantity(400, "nm"))
 
+    def test_spheredistribution_discretize(self):
+        """Tests that discretizing a distribution gives a mixture of discrete
+        sizes with the same number fraction, mean diameter, and mean cubed
+        diameter for each species as the original distribution.
+
+        """
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(100, "nm")),
+                   sc.Sphere(sc.index.fused_silica, sc.Quantity(50, "nm"))]
+        concentrations = [0.3, 0.7]
+        num_sizes = 16
+        pdi = [0.2, 0]
+        dist = sc.SphereDistribution(spheres, concentrations, pdi)
+        mixture = dist.discretize(num_sizes)
+
+        # the polydisperse species should have num_sizes discrete size classes,
+        # and the monodisperse species one size, with the diameter of its
+        # sphere
+        assert mixture["diameter"].dims == (sc.Coord.SIZEIDX,)
+        counts = mixture["diameter"].groupby(sc.Coord.SPECIES).count()
+        assert_equal(counts.to_numpy(), [num_sizes, 1])
+        assert_allclose(mixture["diameter"].sel(species=1).to_numpy(),
+                        dist.diameters[1], rtol=1e-14)
+
+        # The number fractions and moments of each species should be exact,
+        # because the quadrature is exact for moments up to 2*num_sizes - 1.
+        # As in TestSchulzQuadrature, rtol=1e-12 allows for roundoff on
+        # different platforms
+        c = mixture["number_fraction"]
+        d = mixture["diameter"]
+        c_by_species = c.groupby(sc.Coord.SPECIES).sum()
+        assert_allclose(c_by_species.to_numpy(), concentrations, rtol=1e-12)
+        assert_allclose(((c * d).groupby(sc.Coord.SPECIES).sum()
+                         / c_by_species).to_numpy(),
+                        dist.diameters, rtol=1e-12)
+        # the discrete mixture should therefore have the same number density
+        # as the distribution
+        number_density = 0.5 / (np.pi/6 * (c * d**3).sum())
+        assert_allclose(number_density.to_numpy(),
+                        dist.number_density(0.5).to_preferred(), rtol=1e-12)
+
+        # a species with zero concentration should be kept, with zero number
+        # fraction at each of its sizes
+        dist = sc.SphereDistribution(spheres, [1.0, 0.0], [0.2, 0.1])
+        mixture = dist.discretize(num_sizes)
+        assert mixture.sizes[sc.Coord.SIZEIDX] == 2*num_sizes
+        assert_equal(mixture["number_fraction"].sel(species=1).to_numpy(), 0)
+
+        # layered spheres are not yet supported
+        layered = sc.Sphere([sc.index.vacuum, sc.index.polystyrene],
+                            sc.Quantity([0.15, 0.16], "um"))
+        with pytest.raises(NotImplementedError):
+            sc.SphereDistribution(layered, 1.0, 0).discretize()
+
     def test_spheredistribution_formfactor(self):
         concentrations = [0.5, 0.5]
         pdi = [0.1, 0.2]
