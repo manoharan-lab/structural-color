@@ -758,7 +758,7 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
         number-averaged diameter of the distribution
     polydispersity : float
         polydispersity index p, the standard deviation of the diameter
-        divided by the mean diameter. Must be between 0 and 1.
+        divided by the mean diameter. Must be positive.
     num_components : int
         number of discrete components
 
@@ -787,6 +787,11 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
     the discrete mixture equal those of the Schulz distribution for
     n <= 2N - 1. In particular, the mean diameter is exact.
 
+    The weight function is integrable, and the quadrature valid, for t > -1,
+    which holds for any p > 0. At p = 1, t = 0 and the distribution is
+    exponential. For p > 1, t < 0 and f(d) diverges at d = 0 but remains
+    normalizable.
+
     We calculate the nodes and weights from the eigenvalues and eigenvectors
     of the Jacobi matrix (DLMF eqs. 3.5.30-3.5.32 [1]_), rather than from
     closed-form expressions for the weights. Those expressions contain
@@ -807,8 +812,8 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
     Functions, https://dlmf.nist.gov/3.5 and https://dlmf.nist.gov/18.9
 
     """
-    if not 0 < polydispersity < 1:
-        raise ValueError("polydispersity must be between 0 and 1")
+    if not polydispersity > 0:
+        raise ValueError("polydispersity must be positive")
 
     t = (1 - polydispersity**2)/polydispersity**2
 

@@ -717,7 +717,7 @@ class TestSphereDistribution():
 class TestSchulzQuadrature():
     """Tests for the discretization of the Schulz distribution"""
 
-    @pytest.mark.parametrize("polydispersity", [0.5, 0.1, 0.01, 1e-4])
+    @pytest.mark.parametrize("polydispersity", [1.5, 1, 0.5, 0.1, 0.01, 1e-4])
     def test_moments(self, polydispersity):
         """An N-point Gauss quadrature is exact for polynomials of degree up
         to 2N - 1, so the moments <d^n> of the discrete mixture should equal
@@ -744,7 +744,7 @@ class TestSchulzQuadrature():
                              for k in n])
 
         # the moments should agree to within 1e-14 for polydispersities from
-        # 1e-4 to 0.5; the tolerance allows for roundoff on other platforms
+        # 1e-4 to 1.5; the tolerance allows for roundoff on other platforms
         assert_allclose(moments, expected, rtol=1e-12)
 
     def test_against_scipy(self):
@@ -794,7 +794,7 @@ class TestSchulzQuadrature():
         assert_allclose(np.sum(x * diameters).to("nm").magnitude, 200.0,
                         rtol=1e-12)
 
-    @pytest.mark.parametrize("polydispersity", [0, 1, -0.1, 1.5])
+    @pytest.mark.parametrize("polydispersity", [0, -0.1])
     def test_invalid_polydispersity(self, polydispersity):
         with pytest.raises(ValueError):
             sc.particle.schulz_quadrature(sc.Quantity("200 nm"),
