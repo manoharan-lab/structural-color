@@ -45,6 +45,13 @@ class Coord():
     INCIDENT = "incident_angle"
     # species index for multispecies systems
     SPECIES = "species"
+    # integer index of the discrete sizes arising, for example, when the size
+    # distribution of a species (or a mixture of species) is discretized. In a
+    # mixture of species, the same diameter can appear at more than one size
+    # index. SIZEIDX2 is a second size index, used for quantities that depend
+    # on a pair of sizes, such as partial structure factors
+    SIZEIDX = "size_index"
+    SIZEIDX2 = "size_index_2"
     # polarization channel for scattering calculations: "par" and "perp" for
     # the channels parallel and perpendicular to the scattering plane, and
     # "total" for their sum

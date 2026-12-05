@@ -817,8 +817,8 @@ def calc_diam_list(num_diam, diameter_mean, pdi,
     # calculate the radii based on FWHM
     else:
         # calculate pdf
-        t = (1 - pdi**2) / pdi**2
-        pdf_range = sc.model.size_distribution(diam_range, 2 * radius_mean, t)
+        pdf_range = sc.distribution.schulz_pdf(
+            (diam_range/(2*radius_mean)).to('').magnitude, pdi)
         rad_range = diam_range.magnitude / 2
 
         # find radius at maximum of pdf
@@ -851,14 +851,12 @@ def calc_diam_list(num_diam, diameter_mean, pdi,
 
     # plot the radii over the pdf
     if plot:    # pragma: no cover
-        # calculate t for distrubtion
-        t = (1 - pdi**2) / pdi**2
-
         # calculate pdf
-        pdf = sc.model.size_distribution(2*rad_list, 2 * radius_mean, t)
+        pdf = sc.distribution.schulz_pdf(
+            (rad_list/radius_mean).to('').magnitude, pdi)
         if equal_spacing:
-            pdf_range = sc.model.size_distribution(diam_range,
-                                                   2 * radius_mean, t)
+            pdf_range = sc.distribution.schulz_pdf(
+                (diam_range/(2*radius_mean)).to('').magnitude, pdi)
 
         plt.figure()
         plt.scatter(2 * rad_list, pdf, s=45, color=[0.8,0.3,0.3])
@@ -903,11 +901,9 @@ def sample_diams(pdi, diam_list, diam_mean, ntrajectories_bulk, nevents_bulk,
     if rng is None:
         rng = sc.rng
 
-    # calculate t for distrubtion
-    t = (1 - pdi**2) / pdi**2
-
     # calculate pdf
-    pdf = sc.model.size_distribution(diam_list, diam_mean, t)
+    pdf = sc.distribution.schulz_pdf((diam_list/diam_mean).to('').magnitude,
+                                     pdi)
     pdf_norm = pdf / np.sum(pdf)
 
     # sample diameter distribution

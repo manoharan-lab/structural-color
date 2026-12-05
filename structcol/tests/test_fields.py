@@ -525,7 +525,10 @@ def test_field_reflectance_mc():
     # periodic extension out of the exit field. refl_intensity_expected did
     # not, and cannot: it comes from the trajectory weights, which the fold
     # does not touch.
-    refl_fields_expected = 0.16681458690789083
+    #
+    # refl_fields_expected changed by 1.4e-7 (relative) when the default
+    # ql_cutoff of PercusYevick changed from 0.01 to 0.06.
+    refl_fields_expected = 0.16681460990267685
     refl_intensity_expected = 0.44778955600777637
 
     assert_allclose(refl_fields, refl_fields_expected)

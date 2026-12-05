@@ -34,8 +34,6 @@ import warnings
 import numpy as np
 import structcol as sc
 from pymie import mie
-from scipy.special import factorial
-from scipy.integrate import trapezoid
 import xarray as xr
 
 
@@ -65,6 +63,51 @@ class Model:
 
         """
         raise NotImplementedError
+
+    def scattering_cross_section(self, diff_cscat):
+        """Calculate scattering cross-section by integrating the differential
+        cross-section over all solid angles.
+
+        Parameters
+        ----------
+        diff_cscat : `xr.DataArray`
+            Differential scattering cross-sections, as returned by the
+            `differential_cross_section()` method
+
+        Returns
+        -------
+        `xr.DataArray` :
+            scattering cross-section
+
+        """
+        cscat = _integrate_intensity(diff_cscat)
+
+        return cscat
+
+    def phase_function(self, diff_cscat):
+        """Calculate phase function based on the differential scattering
+        cross-section.
+
+        Parameters
+        ----------
+        diff_cscat : `xr.DataArray`
+            Differential scattering cross-sections, as returned by
+            the `differential_cross_section()` method
+
+        Returns
+        -------
+        `xr.DataArray`
+            phase function (normalized differential scattering cross-section)
+            for unpolarized light.
+
+        Notes
+        -----
+        The phase function is the differential scattering cross-section
+        (summed over both components) divided by the scattering cross section.
+
+        """
+        cscat_total = self.scattering_cross_section(diff_cscat)
+        return diff_cscat.loc["total"] / cscat_total
 
 
 class FormStructureModel(Model):
@@ -103,6 +146,10 @@ class FormStructureModel(Model):
         self.form_factor = form_factor
         if structure_factor is None:
             structure_factor = sc.structure.Constant(1.0)
+        if isinstance(structure_factor, sc.structure.PercusYevickMixture):
+            raise TypeError("PercusYevickMixture returns partial structure "
+                            "factors, which FormStructureModel does not "
+                            "handle")
         self.structure_factor = structure_factor
         self.lengthscale = lengthscale
         self.index_external = index_external
@@ -136,8 +183,7 @@ class FormStructureModel(Model):
             Azimuthal angles phi (in radians if not specified as a Quantity)
         **ff_kwargs :
             Keyword arguments to pass to `form_factor()` method. Includes
-            polarization. See `Sphere.form_factor()` and
-            `SphereDistribution.form_factor()` for descriptions.
+            polarization. See `Sphere.form_factor()` for description.
 
         Returns
         -------
@@ -200,52 +246,6 @@ class FormStructureModel(Model):
             diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
 
         return diff_cscat
-
-    def scattering_cross_section(self, diff_cscat):
-        """Calculate scattering cross-section, including contributions from
-        both form and structure factors.
-
-        Parameters
-        ----------
-        diff_cscat : `xr.DataArray`
-            Differential scattering cross-sections, as returned by
-            `FormStructureModel.differential_cross_section()` method
-
-        Returns
-        -------
-        `xr.DataArray` :
-            scattering cross-section
-
-        """
-        cscat = _integrate_intensity(diff_cscat)
-
-        return cscat
-
-    def phase_function(self, diff_cscat):
-        """Calculate phase function based on the differential scattering
-        cross-section.
-
-        Parameters
-        ----------
-        diff_cscat : `xr.DataArray`
-            Differential scattering cross-sections, as returned by
-            `FormStructureModel.differential_cross_section()` method
-
-        Returns
-        -------
-        `xr.DataArray`
-            phase function (normalized differential scattering cross-section)
-            for unpolarized light.
-
-
-        Notes
-        -----
-        The phase function is the differential scattering cross-section
-        (summed over both components) divided by the scattering cross section.
-
-        """
-        cscat_total = self.scattering_cross_section(diff_cscat)
-        return diff_cscat.loc["total"] / cscat_total
 
     @property
     def number_density(self):
@@ -315,95 +315,229 @@ class HardSpheres(FormStructureModel):
         return self.sphere.number_density(self.volume_fraction)
 
 
-class PolydisperseHardSpheres(FormStructureModel):
-    """Model for scattering from a polydisperse hard-sphere liquid or glass.
+class HardSphereMixture(Model):
+    """Model of scattering from a mixture of hard-sphere species, each of which
+    may be polydisperse.
 
-    Can handle one or two species. If two species, each species can have its
-    own polydispersity index. Models scattering using the Percus-Yevick
-    structure factor for polydisperse hard spheres and Mie theory for the
-    scattering amplitude.
-
-    TODO: currently makes Rayleigh-Gans-Debye approximation implicitly.  Should
-    be reimplemented to make use of partial structure factors rather than
-    measurable structure factors.
+    The mixture can contain any number of species of homogeneous spheres, each
+    with its own mean diameter, refractive index, number fraction, and
+    polydispersity. The size distribution of each species is discretized (see
+    `sc.SphereDistribution.discretize()`), and the differential scattering
+    cross section is calculated from the Mie scattering amplitudes of the
+    spheres at each discretized size ("size class", indexed by
+    sc.Coord.SIZEIDX) and the Percus-Yevick partial structure factors between
+    them (see `sc.structure.PercusYevickMixture`), without assuming that it
+    factors into a form factor and a structure factor.
 
     Attributes
     ----------
     sphere_dist : `sc.SphereDistribution` object
-        Distribution of spherical particles that make up the structure.
-    volume_fraction : float
-        total volume fraction of all sphere species
+        Species of spheres that make up the structure
+    volume_fraction : float or array-like
+        total volume fraction of all the spheres
     index_matrix : `sc.Index` object
         Index of matrix material between the spheres.  Should be the actual
         index, not an effective index
+    index_external : `sc.EffectiveIndex` object
+        Effective index of the sample, calculated from the indices and volume
+        fractions of the species and the matrix
+    mixture : `xr.Dataset`
+        Diameters and number fractions of the spheres in each size class, as
+        returned by `sc.SphereDistribution.discretize()`
+    structure_factor : `sc.structure.PercusYevickMixture` object
+        Partial structure factors between the spheres at each pair of size
+        indices
+    lengthscale : structcol.Quantity [length]
+        number-averaged radius of all the spheres
+
+    Notes
+    -----
+    For unpolarized incident light, the differential scattering cross
+    section in each polarization channel is proportional to
+
+        (1/2) sum_ij sqrt(x_i x_j) Re(A_i A_j*) S_ij,
+
+    where x_i is the number fraction at size class index i, A_i is the
+    scattering amplitude (S2 for the parallel channel and S1 for the
+    perpendicular one; see Bohren and Huffman eq. 4.75), and S_ij are the
+    partial structure factors. This expression follows from I = <|sum_l A_l
+    exp(i q.r_l)|^2>, where the sum is over all particles, by grouping the
+    particles by size class (see eq. 1 of Diaz Maier et al. [1]_). Because S_ij
+    is real and symmetric, the sum is real. For one size component it reduces
+    to |A|^2 S/2, the product of the form factor and the structure factor.
+
+    If the effective medium absorbs, the differential cross section is
+    multiplied by the attenuation factor exp(-2 Im(k) <a>), and the
+    scattering cross section by the Sudiarta-Chylek factor, both evaluated at
+    the number-averaged radius <a> (see `mie.calc_ang_scat()` and
+    `mie.integrate_intensity()`). For a single monodisperse species, this is
+    the same convention as in `HardSpheres`. For a mixture it is an
+    approximation: the attenuation for size class j differs by a relative
+    amount of about 2 Im(k)(a_j - <a>).
+
+    Only unpolarized light is supported, so the differential cross section
+    does not depend on the azimuthal angle phi, and the model cannot be used
+    in Monte Carlo simulations that track fields or include fine surface
+    roughness.
+
+    References
+    ----------
+    [1] J. Diaz Maier, K. Gaus, and J. Wagner, "Measurable structure factors
+    of dense dispersions containing polydisperse optically inhomogeneous
+    particles," J. Appl. Cryst. 57, 1503-1513 (2024).
 
     """
     def __init__(self, sphere_dist, volume_fraction, index_matrix,
-                 index_medium):
+                 index_medium, num_sizes=16):
+        """
+        Parameters
+        ----------
+        sphere_dist : `sc.SphereDistribution` object
+            Species of spheres that make up the structure
+        volume_fraction : float or array-like
+            total volume fraction of all the spheres
+        index_matrix : `sc.Index` object
+            Index of matrix material between the spheres
+        index_medium : `sc.Index` object
+            Index of the medium around the sample
+        num_sizes : int (default 16)
+            number of discrete sizes for each polydisperse species (see
+            `sc.SphereDistribution.discretize()`)
+
+        """
         self.sphere_dist = sphere_dist
         self.index_matrix = index_matrix
+        if isinstance(volume_fraction, sc.Quantity):
+            volume_fraction = volume_fraction.to('').magnitude
+        self.volume_fraction = volume_fraction
+        self.index_external = sc.EffectiveIndex.from_particle(sphere_dist,
+                                                              volume_fraction,
+                                                              index_matrix)
 
-        # for a polydisperse system we use the first mean diameter (of the
-        # bispecies system) to calculate size parameter x.  This is just a
-        # convention.
-        lengthscale = self.sphere_dist.spheres[0].radius_q
+        self.mixture = sphere_dist.discretize(num_sizes)
+        # dimensionalize the discrete sizes, which should be in standard units
+        diameters = sc.Quantity(self.mixture["diameter"].to_numpy(),
+                                self.mixture["diameter"]
+                                .attrs[sc.Attr.LENGTH_UNIT])
+        self.structure_factor = sc.structure.PercusYevickMixture(
+            volume_fraction, diameters,
+            self.mixture["number_fraction"].to_numpy())
+        # The partial structure factors are calculated as a function of q<d>,
+        # where <d> is the number-averaged diameter. So the `lengthscale`
+        # attribute of the structure factor is the diameter. However, the
+        # length scale needed to nondimensionalize k in the calculation of the
+        # Sudiarta-Chylek factor is the radius. The radius is also used to
+        # calculate the size parameter. So we set the model length scale to the
+        # radius.
+        self.lengthscale = self.structure_factor.lengthscale/2
 
-        # calculate effective index, assuming that sphere indices are the same
-        sphere = self.sphere_dist.spheres[-1]
-        index_external = sc.EffectiveIndex.from_particle(sphere,
-                                                         volume_fraction,
-                                                         index_matrix)
+        super().__init__(index_medium)
 
-        structure_factor = sc.structure.Polydisperse(volume_fraction,
-                                                     self.sphere_dist)
-        form_factor = self.sphere_dist.form_factor
-        super().__init__(form_factor, structure_factor, lengthscale,
-                         index_external, index_medium,
-                         volume_fraction=volume_fraction)
+    def differential_cross_section(self, wavelen, thetas, phis=None):
+        """Calculate the differential scattering cross section of the mixture
+        for unpolarized light.
 
-    @property
-    def sphere(self):
-        """Representative sphere, for calculations that need a single particle
-        rather than a distribution.
+        Parameters
+        ----------
+        wavelen : array-like
+            Wavelength of incident light in vacuum
+        thetas : array-like
+            Scattering angles theta (in radians if not specified as a Quantity)
+        phis : None
+            Must be None. For unpolarized light the differential cross section
+            does not depend on phi. The argument is accepted so that the model
+            has the same interface as other models.
 
-        Used by the field-tracking Monte Carlo to calculate the Mie amplitude
-        scattering matrix, and by the detector to correct the index for total
-        internal reflection when the surface is rough. Polydispersity enters
-        those calculations only through the structure factor and phase
-        function, so a single representative species is enough.
-
-        As with `lengthscale`, we use the first species by convention.
+        Returns
+        -------
+        `xr.DataArray` :
+            Components of the differential scattering cross section as a
+            function of wavelength, angle, and other parameters. The components
+            are the intensities in the parallel and perpendicular channels and
+            their sum ("total").
 
         """
-        return self.sphere_dist.spheres[0]
+        if phis is not None:
+            raise NotImplementedError("HardSphereMixture supports only "
+                                      "unpolarized light, for which the "
+                                      "cross section does not depend on phi")
+        wavelen, thetas, _ = sc._parse_input_coords(wavelen, thetas)
+        wavelen = sc.Quantity(wavelen.to_numpy(), sc.LENGTH_UNIT)
+        n_ext = self.index_external(wavelen)
+        k = sc.wavevector(n_ext)
 
-    def scattering_cross_section(self, diff_cscat):
-        """Special routine to calculate scattering cross section for
-        polydisperse binary mixtures only.
+        # relative index and size parameter of the spheres at each size index
+        n_particle = self.sphere_dist.n(wavelen).isel(
+            {sc.Coord.SPECIES: self.mixture[sc.Coord.SPECIES]})
+        m = sc.index.ratio(n_particle, n_ext)
+        x = sc.size_parameter(n_ext, self.mixture["diameter"]/2)
 
-        """
-        wavelen = diff_cscat.coords[sc.Coord.WAVELEN].to_numpy()
-        wavelen = sc.Quantity(wavelen, diff_cscat.attrs[sc.Attr.LENGTH_UNIT])
-        k = sc.wavevector(self.index_external(wavelen))
+        amplitudes = _amplitude_scattering_matrix(m, x, thetas)
 
-        conc = self.sphere_dist.concentrations
-        conc = xr.DataArray(conc,
-                            coords={sc.Coord.SPECIES: range(len(conc))})
+        # amplitudes A_i weighted by sqrt(x_i)
+        a_i = np.sqrt(self.mixture["number_fraction"]) * amplitudes
+        a_j = a_i.rename({sc.Coord.SIZEIDX: sc.Coord.SIZEIDX2}).conj()
 
-        if (np.any(np.abs(k.imag) > 0)
-            and (len(self.sphere_dist.spheres) > 1)):
-            # do concentration-average over components
-            cscat = _integrate_intensity(diff_cscat)
-            cscat_total = (cscat * conc).sum(sc.Coord.SPECIES)
-            cscat_total.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
-        else:
-            cscat_total = super().scattering_cross_section(diff_cscat)
+        # partial structure factors S_ij
+        ql = sc.ql(n_ext, self.lengthscale, thetas)
+        s_ij = self.structure_factor(ql)
 
-        return cscat_total
+        # (1/2) sum_ij sqrt(x_i x_j) Re(A_i A_j*) S_ij, where the factor of
+        # 1/2 is for unpolarized light (see Notes)
+        diff_cscat = xr.dot(a_i, a_j, s_ij,
+                            dim=[sc.Coord.SIZEIDX, sc.Coord.SIZEIDX2]).real/2
+
+        # multiply by 1/|k|^2 to get a dimensional differential cross-section
+        diff_cscat = diff_cscat/np.abs(k)**2
+
+        # in an absorbing medium, attenuate the scattered intensity to the
+        # number-averaged radius, and store kd so that the Sudiarta-Chylek
+        # factor is applied when integrating (see Notes)
+        kd = k * self.lengthscale.to_preferred().magnitude
+        absorbing = np.any(n_ext.imag > 0)
+        if absorbing:
+            diff_cscat = diff_cscat * np.exp(-2*kd.imag)
+
+        diff_cscat_total = diff_cscat.sum(sc.Coord.POL)
+        diff_cscat_total.coords[sc.Coord.POL] = "total"
+        diff_cscat = xr.concat([diff_cscat, diff_cscat_total],
+                               dim=sc.Coord.POL)
+
+        if sc.Coord.THETA not in diff_cscat.coords:
+            diff_cscat = diff_cscat.assign_coords({sc.Coord.THETA: thetas})
+        # put polarization coordinate first
+        diff_cscat = diff_cscat.transpose(sc.Coord.POL, ...)
+
+        diff_cscat.attrs["polarization"] = mie.UNPOLARIZED
+        if absorbing:
+            diff_cscat.attrs["kd"] = kd
+        diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
+
+        return diff_cscat
 
     @property
     def number_density(self):
         return self.sphere_dist.number_density(self.volume_fraction)
+
+
+class PolydisperseHardSpheres(HardSphereMixture):
+    """Model of scattering from a polydisperse hard-sphere liquid or glass.
+
+    The spheres can belong to one species or to several, and the size
+    distribution of each species is a Schulz distribution with its own mean
+    diameter and polydispersity.
+
+    This class is the same as `HardSphereMixture`, which describes the
+    calculation, attributes, parameters, and limitations. It serves two
+    functions: (1) it provides a more descriptive class name than
+    `HardSphereMixture` for modeling systems with a single polydisperse
+    species; and (2) it provides backward compatibility for code that uses the
+    PolydisperseHardSpheres class. This code will get updated results based
+    fully on Mie theory rather than a hybrid of Rayleigh-Gans-Debye and Mie,
+    which the old PolydisperseHardSpheres class used.
+
+    """
+    # All methods, including __init__(), are provided by the parent class
 
 
 class Detector:
@@ -531,16 +665,10 @@ def reflection(model, wavelen,
     n_medium = model.index_medium(wavelen)
     if isinstance(model, HardSpheres):
         n_particle = model.sphere.n(wavelen)
-    elif isinstance(model, PolydisperseHardSpheres):
-        n_particle = model.sphere_dist.spheres[0].n(wavelen)
+    elif isinstance(getattr(model, "particle", None), sc.Sphere):
+        n_particle = model.particle.n(wavelen)
     else:
-        if hasattr(model, "particle"):
-            if isinstance(model.particle, sc.Sphere):
-                n_particle = model.particle.n(wavelen)
-            if isinstance(model.particle, sc.SphereDistribution):
-                n_particle = model.particle.spheres[0].n(wavelen)
-        else:
-            n_particle = None
+        n_particle = None
     if thickness is not None:
         thickness = thickness.to_preferred().magnitude
 
@@ -623,24 +751,6 @@ def reflection(model, wavelen,
     # calculate transport cscat
     transport_cscat = _integrate_intensity(diff_cs_total * (1-cosines))
 
-    if (isinstance(model, PolydisperseHardSpheres) and
-        len(model.sphere_dist.concentrations) > 1):
-        # When the system is binary and absorbing, we integrate the
-        # polydisperse differential cross section at the surface of each
-        # component (meaning at a distance of each mean radius). Then we do
-        # a number average the total cross sections.
-        concentration = model.sphere_dist.concentrations
-        conc = xr.DataArray(concentration,
-                            coords = {sc.Coord.SPECIES:
-                                      range(len(concentration))})
-        cscat_detected = (cscat_detected * conc).sum(sc.Coord.SPECIES)
-        cscat_total = (cscat_total * conc).sum(sc.Coord.SPECIES)
-        # Similarly, we calculate the asymmetry parameter integrating at
-        # the surface of each mean component of the binary mixture and then
-        # average
-        asymmetry = (asymmetry * conc).sum(sc.Coord.SPECIES)
-        transport_cscat = (transport_cscat * conc).sum(sc.Coord.SPECIES)
-
     asymmetry_parameter = asymmetry/cscat_total
 
     # calculate the transport length. Requires number density, which must be
@@ -662,13 +772,18 @@ def reflection(model, wavelen,
     # density, which must be specified if using FormStructureModel
     if np.any(np.abs(n_sample.imag) > 0.0) and rho is not None:
         # The absorption coefficient can be calculated from the imaginary
-        # component of the samples's refractive index
+        # component of the sample's refractive index
         # (below, we ensure proper broadcasting against other dims in n_sample,
         # such as volume_fraction)
         wavelen_da = xr.DataArray(wavelen.magnitude,
                                   coords={sc.Coord.WAVELEN: wavelen.magnitude})
         mu_abs = 4 * np.pi * n_sample.imag / wavelen_da
         cabs_total = mu_abs / rho
+    elif (isinstance(model, HardSphereMixture)
+          and np.all(np.abs(n_sample.imag) == 0.0)):
+        # The effective index of a mixture is calculated from the indices of
+        # all of its species, so it is real only if no species absorbs
+        cabs_total = 0
     elif np.all(np.abs(n_sample.imag) == 0.0) and n_particle is not None:
         if isinstance(model, HardSpheres):
             x = sc.size_parameter(n_sample, model.sphere.radius_q)
@@ -715,199 +830,6 @@ def reflection(model, wavelen,
                                "cscat_transport": transport_cscat})
 
     return model_output
-
-
-def absorption_cross_section(form_type, m, diameters, n_matrix, x,
-                             wavelen, n_particle, concentration=None,
-                             pdi=None):         # pragma: no cover
-    """
-    Calculate the absorption cross section.
-    Note: this function is currently NOT used anywhere in this package.
-
-    Parameters
-    ----------
-    form_type: str or None
-        type of particle geometry to calculate the form factor. Can be 'sphere'
-        or None.
-    m: float
-        complex particle relative refractive index, n_particle/n_sample
-    diameters: ndarray(structcol.Quantity [length])
-        Only for polydisperse systems. Mean diameters of each species of
-        particles (can be one for a monospecies or two for bispecies).
-    n_matrix : float (structcol.Quantity [dimensionless])
-        Refractive index of the matrix (will be the index of the sample when
-        running the model).
-    x: float
-        size parameter
-    wavelen : float (structcol.Quantity [length])
-        Wavelength of light in vacuum.
-    n_particle: float (structcol.Quantity [dimensionless])
-        Refractive index of the scatterer.
-    concentration : 2-element array (structcol.Quantity [dimensionless])
-        'Number' concentration of each scatterer if the system is binary. For
-        ex, a system composed of 90 A particles and 10 B particles would have
-        c = [0.9, 0.1]. For polydisperse monospecies systems, specify the
-        concentration as [1.0, 0.0].
-    pdi : 2-element array (structcol.Quantity [dimensionless])
-        Polydispersity index of each scatterer if the system is polydisperse.
-        For polydisperse monospecies systems, specify the pdi as a 2-element
-        array with repeating values (for example, [0.01, 0.01]).
-
-    Returns
-    -------
-    float (2-tuple):
-        absorption cross section.
-    """
-
-    if np.abs(n_matrix.imag) == 0.:
-        cabs_total = sc.Quantity(0.0, 'um^2')
-
-    if form_type == 'polydisperse':
-        if concentration is None or pdi is None:
-            raise ValueError('must specify concentration and pdi '
-                             'for absorbing polydisperse systems')
-        if len(np.atleast_1d(m)) > 1:
-            raise ValueError('cannot handle polydispersity in '
-                             'core-shell particles')
-
-        # if the pdi is zero, assume it's very small (we get the same results)
-        # because otherwise we get a divide by zero error
-        pdi = sc.Quantity(np.atleast_1d(pdi).astype(float), pdi.units)
-        np.atleast_1d(pdi)[np.atleast_1d(pdi) < 1e-5] = 1e-5
-
-        # t is a measure of the width of the Schulz distribution, and
-        # pdi is the polydispersity index
-        t = np.abs(1/(pdi**2)) - 1
-
-        # define the range of diameters of the size distribution
-        three_std_dev = 3*diameters/np.sqrt(t+1)
-        min_diameter = diameters - three_std_dev
-        min_diameter[min_diameter.magnitude < 0] = sc.Quantity(0.0,
-                                                               diameters.units)
-        max_diameter = diameters + three_std_dev
-
-        cabs_poly = np.empty(len(np.atleast_1d(diameters)))
-
-        # for each mean diameter, calculate the Schulz distribution and
-        # the size parameter x_poly
-        for d in np.arange(len(np.atleast_1d(diameters))):
-            # the diameter range is the range between the min diameter and
-            # the max diameter of the Schulz distribution
-            diameter_range = np.linspace(np.atleast_1d(min_diameter)[d],
-                                         np.atleast_1d(max_diameter)[d], 50)
-            distr = size_distribution(diameter_range,
-                                      np.atleast_1d(diameters)[d],
-                                      np.atleast_1d(t)[d])
-            x_poly = sc.size_parameter(n_matrix,
-                                       sc.Quantity(diameter_range/2,
-                                                   diameters.units))
-
-            # for polydisperse mu_abs calculation
-            x_scat = sc.size_parameter(n_particle, diameters[d]/2)
-
-            cabs_magn = np.empty(len(diameter_range))
-
-            # for each diameter in the distribution, calculate the detected
-            # and the total form factors for absorbing systems
-            for s in np.arange(len(diameter_range)):
-                # if the system has absorption, use the absorption formula from
-                # Mie for polydisperse mu_abs calculation
-                nstop = mie._nstop(np.array(x_poly[s]).max())
-                coeffs = mie._scatcoeffs(m, x_poly[s], nstop)
-                internal_coeffs = mie._internal_coeffs(m, x_poly[s], nstop)
-
-                cabs = mie._cross_sections_complex_medium_fu(coeffs[0],
-                                                coeffs[1],
-                                                internal_coeffs[0],
-                                                internal_coeffs[1],
-                                                sc.Quantity(diameter_range[s]/2,
-                                                            diameters.units),
-                                                n_particle,
-                                                n_matrix, x_scat,
-                                                x_poly[s],
-                                                wavelen)[1]
-                cabs_magn[s] = cabs.magnitude
-            # integrate and multiply the mu_abs by the concentrations to get
-            # the polydisperse mu_abs
-            cabs_poly[d] = (trapezoid(cabs_magn*distr, x=diameter_range)
-                            * np.atleast_1d(concentration)[d])
-        cabs_total = sc.Quantity(np.sum(cabs_poly), cabs.units)
-
-    if form_type is None:
-        cabs_total = sc.Quantity(0.0, 'um^2')
-
-    if form_type == 'sphere':
-        radius = diameters[0]/2
-        # calculate total absorption cross section
-        nstop = mie._nstop(np.array(x).max())
-        # if the index ratio m is an array with more than 1 element, it's a
-        # multilayer particle
-        if len(np.atleast_1d(m)) > 1:
-            coeffs = mie._scatcoeffs_multi(m, x)
-            cabs_total = mie._cross_sections_complex_medium_sudiarta(coeffs[0],
-                                                                     coeffs[1],
-                                                                     x,
-                                                                     radius)[1]
-            if cabs_total.magnitude < 0.0:
-                cabs_total = 0.0 * cabs_total.units
-        else:
-            coeffs = mie._scatcoeffs(m, x, nstop)
-            internal_coeffs = mie._internal_coeffs(m, x, nstop)
-            x_scat = sc.size_parameter(n_particle, radius)
-
-            cabs_total = mie._cross_sections_complex_medium_fu(
-                                                        coeffs[0], coeffs[1],
-                                                        internal_coeffs[0],
-                                                        internal_coeffs[1],
-                                                        radius, n_particle,
-                                                        n_matrix, x_scat,
-                                                        x, wavelen)[1]
-    return(cabs_total)
-
-
-def size_distribution(diameter_range, mean, t):
-    """
-    Calculate the Schulz distribution for polydisperse systems. When the
-    polydispersity is small, the Schulz distribution tends to a Gaussian.
-
-    Parameters
-    ----------
-    diameter_range: array
-        Range of diameters of the distribution.
-    mean: 1-element array
-        Mean diameter of the distribution.
-    t: 1-element array
-        'Width' of the distribution. t = (1 - p**2) / p**2, where p is the
-        polydispersity index.
-
-    Returns
-    -------
-    Schulz distribution.
-
-    """
-    if isinstance(diameter_range, sc.Quantity):
-        diameter_range = diameter_range.magnitude
-    if isinstance(diameter_range, sc.Quantity):
-        diameter_range = diameter_range.magnitude
-    if isinstance(mean, sc.Quantity):
-        mean = mean.magnitude
-    if isinstance(t, sc.Quantity):
-        t = t.magnitude
-    if isinstance(t, sc.Quantity):
-        t = t.magnitude
-
-    if t <= 100:
-        schulz = (((t+1)/mean)**(t+1) * diameter_range**t / factorial(t)
-                  * np.exp(-diameter_range/mean*(t+1)))
-        norm = trapezoid(schulz, x=diameter_range)
-        distr = schulz / norm
-    else:
-        std_dev = diameter_range / np.sqrt(t+1)
-        distr = (np.exp(-(diameter_range - mean)**2 / (2 * std_dev**2))
-                 / np.sqrt(2*np.pi*std_dev**2))
-        norm = trapezoid(distr, x=diameter_range)
-        distr = distr/norm
-    return(distr)
 
 
 def fresnel_coeffs(n1, n2, incident_angle):
@@ -1008,3 +930,19 @@ def _integrate_intensity(diff_cscat, phi_min=0, phi_max=2*np.pi):
                                              [sc.Coord.THETAIDX], []])
 
     return sigmas
+
+
+def _amplitude_scattering_matrix(m, x, thetas):
+    """xarray wrapper around mie.amplitude_scattering_matrix(). Returns the
+    diagonal elements of the amplitude scattering matrix, S2 and S1, along a
+    polarization dimension, as the "par" and "perp" channels.
+
+    """
+    S1, S2 = xr.apply_ufunc(mie.amplitude_scattering_matrix, m, x, thetas,
+                            input_core_dims=[[sc.Coord.MAT], [sc.Coord.MAT],
+                                             [sc.Coord.THETAIDX]],
+                            output_core_dims=[[sc.Coord.THETAIDX],
+                                              [sc.Coord.THETAIDX]])
+    amplitudes = xr.concat([S2, S1], dim=sc.Coord.POL)
+
+    return amplitudes.assign_coords({sc.Coord.POL: ["par", "perp"]})

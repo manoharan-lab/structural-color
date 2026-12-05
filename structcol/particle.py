@@ -346,81 +346,69 @@ class Sphere(Particle):
 class SphereDistribution:
     """Class to describe a continuous size distribution of spheres.
 
-    Can handle one or two species. If two species, each species can have its
-    own polydispersity index.
+    Can handle any number of species. Each species has its own mean size,
+    refractive index, number fraction, and polydispersity, and its sizes
+    follow a Schulz distribution.
 
     Attributes
     ----------
     spheres : array-like of sc.Sphere objects
         Species of spherical particles that make up the structure.  Each size
-        represents the mean size of a distribution.  If monospecies, should
-        contain only one element.
-    concentrations : 2-element array (structcol.Quantity [dimensionless])
-        Number fractions of each species. For example, a system composed of 90
-        A particles and 10 B particles would have c = [0.9, 0.1]. For
-        polydisperse monospecies systems, specify the concentration as [1.0,
-        0.0].
-    polydispersities : 2-element array (structcol.Quantity [dimensionless])
-        Polydispersity index of each species if the system is polydisperse.
-        For polydisperse monospecies systems, specify the pdi as a 2-element
-        array with repeating values (for example, [0.01, 0.01]).
-    polydispersity_bound : float (default 1e-5)
-        Lower bound on the polydispersity (polydispersity of zero will lead to
-        errors)
+        represents the mean size of a distribution.
+    concentrations : array-like (structcol.Quantity [dimensionless])
+        Number fractions of each species, which must sum to 1. For example, a
+        system composed of 90 A particles and 10 B particles would have
+        c = [0.9, 0.1]. Must have one element for each sphere. Species with
+        zero concentration are kept and contribute nothing.
+    polydispersities : array-like (structcol.Quantity [dimensionless])
+        Polydispersity index of each species. Must have one element for each
+        sphere. A polydispersity of zero means the species is monodisperse.
+    mean_cubed_diameter : structcol.Quantity [length^3]
+        Mean cubed diameter <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2) of the Schulz
+        distribution of each species, where <d> is the mean diameter and p the
+        polydispersity of the Schulz distribution of each species
     """
-    def __init__(self, spheres, concentrations, polydispersities,
-                 polydispersity_bound = 1e-5):
+    def __init__(self, spheres, concentrations, polydispersities):
         self.spheres = np.atleast_1d(spheres)
-        if len(self.spheres) > 2:
-            raise ValueError("Can only handle one or two species")
-
-        self.diameters = []
-        for sphere in self.spheres:
-            self.diameters = self.diameters + [sphere.outer_diameter]
-        self.diameters = np.array(self.diameters)
+        self.num_species = len(self.spheres)
 
         if isinstance(concentrations, sc.Quantity):
             concentrations = concentrations.to('').magnitude
-        concentrations = np.atleast_1d(concentrations)
+        concentrations = np.atleast_1d(concentrations).astype(float)
         if isinstance(polydispersities, sc.Quantity):
             polydispersities = polydispersities.to('').magnitude
-        polydispersities = np.atleast_1d(polydispersities)
+        polydispersities = np.atleast_1d(polydispersities).astype(float)
 
-        if (len(self.spheres) > len(concentrations)
-            or len(self.spheres) > len(polydispersities)):
-            raise ValueError("Too many species specified")
+        if (len(concentrations) != self.num_species
+            or len(polydispersities) != self.num_species):
+            raise ValueError("Must specify one concentration and one "
+                             "polydispersity for each sphere")
 
-        # detect single species
-        if np.any(concentrations == 1):
-            if len(concentrations) > 1:
-                if len(self.spheres) > 1:
-                    self.spheres = self.spheres[concentrations == 1]
-                    self.diameters = self.diameters[concentrations == 1]
-                if len(polydispersities > 1):
-                    polydispersities = polydispersities[concentrations == 1]
-            concentrations = concentrations[concentrations == 1]
-
-        self.num_species = len(self.spheres)
-
-        if len(self.diameters) == 1 and len(concentrations) > 1:
-            raise ValueError("Concentration overspecified; should be a "
-                             "scalar equal to 1 for a single species")
-        if np.sum(concentrations) != 1.0:
+        if not np.isclose(np.sum(concentrations), 1.0):
             raise ValueError("Concentrations must sum to 1")
+
+        if np.any(polydispersities < 0):
+            raise ValueError("Polydispersities must be nonnegative")
+
         self.concentrations = concentrations
+        self.diameters = np.array([sphere.outer_diameter
+                                   for sphere in self.spheres])
+        self.pdi = polydispersities
 
-        if not np.isscalar(polydispersities):
-            if len(self.diameters) == 1 and len(polydispersities) > 1:
-                raise ValueError("Polydispersity overspecified; only one "
-                                 "value is needed for a single species")
-
-        # if the pdi is zero, assume it's very small (we get the same results)
-        # because otherwise we get a divide by zero error
-        self.polydispersity_bound = polydispersity_bound
-        pdi = polydispersities.astype(float)
-        pdi[pdi < self.polydispersity_bound] = self.polydispersity_bound
-
-        self.pdi = pdi
+        # For a Schulz distribution with mean diameter <d> and polydispersity p
+        # (the standard deviation divided by the mean),
+        #
+        #     <d^3> = <d>^3 (1 + p^2)(1 + 2 p^2).
+        #
+        # This follows from writing <d^3> in terms of the mean, variance
+        # (p^2 <d>^2), and skewness (2p) of the distribution, which is a gamma
+        # distribution with shape parameter 1/p^2. Equivalently,
+        # <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2, where t = (1 - p^2)/p^2 (see
+        # `structcol.distribution.schulz_pdf()`), but the expression in terms
+        # of p also holds for a monodisperse species (p = 0).
+        p = self.pdi
+        self.mean_cubed_diameter = (self.diameters_q**3
+                                    * (1 + p**2) * (1 + 2*p**2))
 
     @property
     def outer_radii(self):
@@ -448,127 +436,202 @@ class SphereDistribution:
         return self.diameters * self.spheres[0].current_units
 
     def number_density(self, volume_fraction):
-        """General number density formula for binary systems; converges to
-        monospecies formula when the concentration of either particle is zero.
+        """Calculate the total number density of spheres of all species.
+
+        Parameters
+        ----------
+        volume_fraction : float or array-like
+            total volume fraction of all the spheres
+
+        Returns
+        -------
+        structcol.Quantity [1/length^3]
+            number density
+
+        Notes
+        -----
+        The number density is rho = phi/(pi/6 sum_s c_s <d_s^3>), where c_s is
+        the number fraction (concentration) of species s and <d_s^3> is the
+        mean cubed diameter of its Schulz distribution.
 
         """
-        radius = self.diameters_q/2.0
-        if self.num_species == 1:
-            rho = self.spheres[0].number_density(volume_fraction)
-        else:
-            term1 = 1 / (radius[0] ** 3 + radius[1] ** 3
-                         * self.concentrations[1]/self.concentrations[0])
-            term2 = 1 / (radius[1] ** 3 + radius[0] ** 3
-                         * self.concentrations[0]/self.concentrations[1])
-            rho = 3.0 * volume_fraction / (4.0 * np.pi) * (term1 + term2)
-        return rho
+        return volume_fraction / (np.pi/6 * np.sum(self.concentrations
+                                                   * self.mean_cubed_diameter))
 
-    def form_factor(self, wavelength, thetas, index_external,
-                    phis=None,
-                    polarization=mie.UNPOLARIZED,
-                    num_components=50):
+    def volume_fraction(self, total_volume_fraction=None):
+        """Volume fraction of each species.
+
+        By default, returns the volume fraction of each species relative to
+        the total volume of all the spheres. If `total_volume_fraction` is
+        specified, the volume fractions are multiplied by this value, and a
+        final value of (1-total_volume_fraction) is appended, so that the
+        volume fractions sum to 1. Used with `index_list()` to calculate
+        effective indices, in the same way as `Sphere.volume_fraction()`.
+
+        Parameters
+        ----------
+        total_volume_fraction : float or array-like (optional)
+            total volume fraction of all the spheres
+
+        Returns
+        -------
+        `xr.DataArray` :
+            Volume fraction of each species (and of the matrix, if
+            `total_volume_fraction` is specified)
+
+        Notes
+        -----
+        The volume of species s is proportional to c_s <d_s^3>, where c_s is
+        its number fraction (concentration) and <d_s^3> is its mean cubed
+        diameter.
+
         """
-        Calculate the form factor for polydisperse systems.
-
-        This is a specialized version of `Sphere.form_factor` which is applied
-        to polydisperse systems under some approximations. See the docstring of
-        `Sphere.form_factor` for parameters and return values.  num_components
-        is the number of components to use in discretizing the size
-        distribution.
-
-        """
-        wavelen = sc.Quantity(wavelength.to_numpy(), sc.LENGTH_UNIT)
-        n_ext = index_external(wavelen)
-
-        # set up coords for DataArrays
         if self.has_layered:
-            raise ValueError("Cannot handle polydispersity in core-shell ",
-                             "particles")
+            raise NotImplementedError("Volume fractions of layered spheres in "
+                                      "a SphereDistribution are not yet "
+                                      "implemented")
+        volumes = self.concentrations * self.mean_cubed_diameter
+        vf = (volumes / np.sum(volumes)).magnitude
+        if total_volume_fraction is not None:
+            total_volume_fraction = np.atleast_1d(total_volume_fraction)
+            total_vf = total_volume_fraction[:, np.newaxis]
+            # rescale by total volume fraction and add the remaining
+            # non-particle volume fraction
+            vf = np.append(vf * total_vf, 1 - total_vf, axis=1)
+            vf = xr.DataArray(vf, coords={sc.Coord.VOLFRAC:
+                                          total_volume_fraction,
+                                          sc.Coord.MAT:
+                                          range(self.num_species+1)})
+        else:
+            vf = xr.DataArray(vf, coords={sc.Coord.MAT:
+                                          range(self.num_species)})
 
-        if len(self.spheres) == 2:
-            if self.spheres[0].index != self.spheres[1].index:
-                raise ValueError("Currently can handle only species with the "
-                                 "same refractive index.")
-        index_particle = self.spheres[0].index
-        n_particle = index_particle(wavelen)
+        return vf
 
-        # t is a measure of the width of the Schulz distribution, and
-        # pdi is the polydispersity index
-        t = np.abs(1/(self.pdi**2)) - 1
+    def index_list(self, index_matrix=None):
+        """List of the refractive indices of the species.
 
-        # define the range of diameters of the size distribution
-        # (all of the below will be in preferred units)
-        three_std_dev = 3*self.diameters/np.sqrt(t+1)
-        min_diameter = self.diameters - three_std_dev
-        min_diameter[min_diameter < 0] = 0.000001
-        max_diameter = self.diameters + three_std_dev
+        If `index_matrix` is specified, this Index is appended to the list.
+        Used with `volume_fraction()` to calculate effective indices, in the
+        same way as `Particle.index_list()`.
 
-        integral_list = []
-        # for each mean diameter, calculate the Schulz distribution and
-        # the size parameter x
-        for d in np.arange(len(self.diameters)):
-            # the diameter range is the range between the min diameter and
-            # the max diameter of the Schulz distribution
-            diameter_range = np.linspace(np.atleast_1d(min_diameter)[d],
-                                         np.atleast_1d(max_diameter)[d],
-                                         num_components)
+        Parameters
+        ----------
+        index_matrix: `sc.Index` object
+            Index of the matrix surrounding the spheres
 
-            distr = sc.model.size_distribution(diameter_range,
-                                               self.diameters[d],
-                                               np.atleast_1d(t)[d])
-            distr = xr.DataArray(distr, coords={"diameter": diameter_range})
+        """
+        if self.has_layered:
+            raise NotImplementedError("Index lists of layered spheres in a "
+                                      "SphereDistribution are not yet "
+                                      "implemented")
+        index_list = [sphere.index for sphere in self.spheres]
+        if index_matrix is not None:
+            index_list.append(index_matrix)
+        return index_list
 
-            units = self.spheres[0].current_units
+    def n(self, wavelen):
+        """Calculate the index of each species as a function of vacuum
+        wavelength.
 
-            # for absorbing systems, calculate the differential cross-section
-            # at the mean diameter
-            if np.any(np.abs(n_ext.imag) > 0):
-                kd = sc.size_parameter(n_ext, self.diameters[d]/2 * units)
+        Parameters
+        ----------
+        wavelen : array-like [sc.Quantity]
+            wavelengths at which to calculate index of refraction
+
+        Returns
+        -------
+        xr.DataArray
+            Index of refraction of each species (dimension `sc.Coord.SPECIES`)
+            at each specified wavelength
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Indices of layered spheres in a "
+                                      "SphereDistribution are not yet "
+                                      "implemented")
+        n = sc.index._indexes_from_list(self.index_list(), wavelen)
+        return n.rename({sc.Coord.MAT: sc.Coord.SPECIES})
+
+    def discretize(self, num_sizes=16):
+        """Discretizes the size distributions of all the species.
+
+        The size distribution of each polydisperse species is discretized into
+        `num_sizes` diameters using Gauss-Laguerre quadrature (see
+        `sc.distribution.schulz_quadrature()`). Each monodisperse species
+        contributes a single diameter. The result can be used to calculate
+        partial structure factors (see
+        `structcol.structure.PercusYevickMixture`).
+
+        Parameters
+        ----------
+        num_sizes : int (default 16)
+            number of discrete sizes for each polydisperse species. The default
+            is adequate when p x is less than about 1, where p is the
+            polydispersity and x is the size parameter of the mean diameter at
+            the shortest wavelength of interest (see Notes).
+
+        Returns
+        -------
+        `xr.Dataset` (dims=size_index)
+            Diameter ("diameter") and number fraction ("number_fraction") of
+            each discretized component at each size index, with a coordinate
+            `sc.Coord.SPECIES` that gives the species at each size index. The
+            number fractions sum to 1. Attribute `sc.Attr.LENGTH_UNIT` of the
+            diameters gives their units.
+
+        Notes
+        -----
+        The quadrature reproduces the moments <d^n> of each distribution
+        exactly for n up to 2*num_sizes - 1, but quantities such as the
+        scattering amplitudes are not polynomials in d. How many sizes are
+        needed depends mainly on the spread of size parameters within each
+        species, p x, where p is the polydispersity and x = k<d>/2 is the size
+        parameter of the mean diameter, with k the wavevector in the effective
+        medium at the shortest wavelength of interest. For polystyrene spheres
+        in water at a volume fraction of 0.5, the differential and total
+        scattering cross sections calculated with the default of 16 sizes
+        differ from converged results by less than about 1e-5 (relative) for
+        p x up to 0.5, about 1e-4 for p x near 0.75, and up to 1e-3 for p x
+        near 1. Doubling the number of sizes reduces the error by one to two
+        orders of magnitude in these cases. For larger p x, for particles with
+        higher index contrast, or for other conditions, check convergence by
+        comparing results with num_sizes and 2*num_sizes.
+
+        """
+        if self.has_layered:
+            raise NotImplementedError("Discretization of layered spheres in "
+                                      "a SphereDistribution is not yet "
+                                      "implemented")
+        units = self.spheres[0].current_units
+        diameters, number_fractions, species = [], [], []
+        for s in range(self.num_species):
+            # monodisperse species have their diameter directly appended as a
+            # single discrete component
+            if self.pdi[s] == 0:
+                d = np.array([self.diameters[s]])
+                x = np.array([1.0])
+            # polydisperse species are discretized into size classes before
+            # their diameters are appended
             else:
-                kd = None
+                d, x = sc.distribution.schulz_quadrature(self.diameters_q[s],
+                                                         self.pdi[s],
+                                                         num_sizes)
+                d = d.to(units).magnitude
+            diameters.append(d)
+            number_fractions.append(self.concentrations[s] * x)
+            species.append(np.full(len(d), s))
 
-            # set up DataArrays for vectorized computation across all diameters
-            m = sc.index.ratio(n_particle, n_ext)
-            m = m.expand_dims({"diameter": diameter_range}, axis=1)
-            if kd is not None:
-                kd = kd.expand_dims({"diameter": diameter_range}, axis=1)
-                kd = kd.isel({sc.Coord.MAT: 0}, drop=True)
-            diameter_range = xr.DataArray(diameter_range,
-                                          coords={"diameter": diameter_range})
-            x = sc.size_parameter(n_ext, diameter_range/2)
-
-            ff_vec = _form_factor(m, x, thetas, kd=kd, phis=phis,
-                                  polarization=polarization)
-
-            # it might seem reasonable to calculate the form factor of each
-            # individual radius in the Schulz distribution (meaning that we
-            # could use diameter_range[s] instead of distance_array[d]),
-            # but this doesn't lead to reasonable results because we later
-            # integrate the diff cross section at the mean radii, not at
-            # each of the radii of the distribution. So we need to be
-            # consistent with the distances we use for the integrand and
-            # the integral. For now, we use the mean radii.
-
-            # integrate product of form factors and Schulz distribution, then
-            # multiply by the concentration of the mean diameter to get the
-            # polydisperse form factor
-            integrand = ff_vec * distr
-            integral = (integrand.integrate(coord="diameter")
-                        * self.concentrations[d])
-            integral_list.append(integral)
-
-        # the final polydisperse form factor as a function of angle is
-        # calculated as the average of each mean diameter's form factor
-        f = xr.concat(integral_list, dim="mean diameter").sum("mean diameter")
-        d = xr.DataArray(self.diameters/2,
-                         coords={sc.Coord.SPECIES: range(len(self.diameters))})
-        kd = sc.wavevector(n_ext) * d
-        if np.any(np.abs(n_ext.imag) > 0):
-            f.attrs["kd"] = kd
-        f.attrs["polarization"] = polarization
-        f.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
-
-        return f
+        species = np.concatenate(species)
+        coords = {sc.Coord.SIZEIDX: np.arange(len(species)),
+                  sc.Coord.SPECIES: (sc.Coord.SIZEIDX, species)}
+        diameter = xr.DataArray(np.concatenate(diameters),
+                                dims=sc.Coord.SIZEIDX, coords=coords,
+                                attrs={sc.Attr.LENGTH_UNIT: units})
+        number_fraction = xr.DataArray(np.concatenate(number_fractions),
+                                       dims=sc.Coord.SIZEIDX, coords=coords)
+        return xr.Dataset({"diameter": diameter,
+                           "number_fraction": number_fraction})
 
 
 def _form_factor(m, x, angles, kd=None, phis=None,

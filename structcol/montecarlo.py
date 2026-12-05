@@ -345,6 +345,10 @@ class Simulation:
 
         thetas = angles
         if fields:
+            if isinstance(model, sc.model.HardSphereMixture):
+                raise NotImplementedError("Tracking fields is not yet "
+                                          "implemented for "
+                                          "HardSphereMixture")
             # The fields model samples theta and phi from the phase function
             # for x-polarized light, with phi measured from the polarization
             # direction of each packet
@@ -377,6 +381,10 @@ class Simulation:
         # scatt coeff from Mie theory. We assume that fine roughness particles
         # are in the matrix and not in the effective sample medium.
         if fine_roughness > 0.:
+            if isinstance(model, sc.model.HardSphereMixture):
+                raise NotImplementedError("Fine roughness is not yet "
+                                          "implemented for "
+                                          "HardSphereMixture")
             # We use the same form factor and lengthscale from the existing
             # model. Just need to change the external index to that of the
             # matrix and change the structure factor to a constant. We copy the
@@ -1118,8 +1126,9 @@ class Simulation:
         n_sample = self.model.index_external(self.wavelen)
 
         m = sc.index.ratio(n_particle, n_sample)
-        # note that this does not include polydispersity so the fields model
-        # will not be as accurate for polydisperse samples
+        # model.sphere is the only sphere in the sample, since
+        # Simulation.__init__() does not allow fields to be tracked for
+        # mixtures
         x = sc.size_parameter(n_sample, self.model.sphere.radius_q)
 
         # calculate the mie amplitude scattering matrix for the scattering

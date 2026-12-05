@@ -28,7 +28,8 @@ from structcol import detector as det
 import numpy as np
 import xarray as xr
 
-from numpy.testing import assert_equal, assert_almost_equal
+from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
+from pint.errors import DimensionalityError
 import pytest
 
 
@@ -52,6 +53,28 @@ class TestStructureFactor():
         s = structure_factor(self.ql)
         assert isinstance(s, xr.DataArray)
         assert_equal(s.to_numpy(), np.ones_like(self.ql)*constant)
+
+    def test_ql_with_dimensions(self):
+        """A ql with dimensions of inverse length (a wavevector that was not
+        multiplied by a length) should raise an error rather than being
+        treated as nondimensional.
+
+        """
+        structure_factor = sc.structure.PercusYevick(0.4)
+        with pytest.raises(DimensionalityError):
+            structure_factor(sc.Quantity("10 1/um"))
+
+    def test_ql_in_mixed_units(self):
+        """A nondimensional ql expressed in mixed units, such as a wavevector
+        in 1/um multiplied by a diameter in nm, should be converted to a pure
+        number before the structure factor is calculated.
+
+        """
+        structure_factor = sc.structure.PercusYevick(0.4)
+        s_mixed = structure_factor(sc.Quantity("0.005 um/nm"))
+        s = structure_factor(5.0)
+        # converting 0.005 um/nm to a pure number involves roundoff
+        xr.testing.assert_allclose(s_mixed, s, rtol=1e-14, atol=0)
 
     def test_percus_yevick(self):
         """Tests the object version of the Percus-Yevick structure factor
@@ -129,6 +152,61 @@ class TestStructureFactor():
         assert_almost_equal(s.sel(ql=0.1).to_numpy(),
                             s_approx.sel(ql=0.1).to_numpy())
 
+    def test_percus_yevick_small_ql(self):
+        """The Percus-Yevick structure factor should be accurate on both sides
+        of the cutoff between the analytical solution and the Taylor expansion
+        of the direct correlation function.
+
+        The reference values were calculated by evaluating the analytical
+        solution (eqs. 1, 3-6 of Xiao et al. 2021; see the PercusYevick
+        docstring) with 60 significant digits, using mpmath:
+
+            import mpmath as mp
+            mp.mp.dps = 60
+
+            def s_py(phi, x):
+                phi, x = mp.mpf(phi), mp.mpf(x)
+                alpha = (1 + 2*phi)**2/(1 - phi)**4
+                beta = -6*phi*(1 + phi/2)**2/(1 - phi)**4
+                gamma = phi*(1 + 2*phi)**2/(2*(1 - phi)**4)
+                rho_c = (-24*phi/x**6
+                         * (x*mp.sin(x)*(x**2*(alpha + 2*beta + 4*gamma)
+                                         - 24*gamma)
+                            - 2*x**2*beta
+                            - mp.cos(x)*(x**4*(alpha + beta + gamma)
+                                         - 2*x**2*(beta + 6*gamma)
+                                         + 24*gamma)
+                            + 24*gamma))
+                return 1/(1 - rho_c)
+
+            s_expected = [[float(s_py(phi, ql)) for ql in
+                           ["0.02", "0.04", "0.05", "0.07", "0.1"]]
+                          for phi in ["0.1", "0.3", "0.5"]]
+
+        At 60 digits, the cancellation that makes the analytical solution
+        imprecise in double precision at small ql has no effect.
+
+        """
+        phi = np.array([0.1, 0.3, 0.5])
+        ql = np.array([0.02, 0.04, 0.05, 0.07, 0.1])
+        s_expected = [[0.45563445428307, 0.4556628179040986,
+                       0.45568409137959676, 0.455740823830964,
+                       0.4558613956621554],
+                      [0.09379193337498455, 0.09380054660476478,
+                       0.09380700712252475, 0.09382423766536466,
+                       0.09386086462423945],
+                      [0.015625449226321947, 0.015626796996155903,
+                       0.015627807912987, 0.015630504066120203,
+                       0.015636235202705025]]
+
+        s = sc.structure.PercusYevick(phi)(ql)
+
+        # with the default cutoff, the error on either side of the cutoff is
+        # at most about 1e-8 for volume fractions between 0.01 and 0.6 (see
+        # the PercusYevick docstring)
+        assert_allclose(s.transpose(sc.Coord.VOLFRAC, ...).to_numpy(),
+                        s_expected, atol=2e-8)
+
     def test_paracrystal(self):
         """Tests the object version of the paracrystalline structure factor
         """
@@ -139,90 +217,6 @@ class TestStructureFactor():
         ql = np.linspace(0.05, 0.6, 10)
         s = structure_factor(ql)
         # TODO add tests to check that we are getting the right values
-
-    def test_percus_yevick_polydisperse(self):
-        """Tests the object version of the polydisperse structure factor.
-        """
-        # first test that the analytical structure factor for polydisperse
-        # systems matches Percus-Yevick in the monodisperse limit
-        ql = 5.0
-        phi = 0.5
-
-        # Percus-Yevick monodisperse
-        monodisperse_structure_factor = sc.structure.PercusYevick(phi)
-        s_py = monodisperse_structure_factor(ql)
-
-        # Polydisperse Percus-Yevick
-        d = sc.Quantity("100.0 nm")
-        c = 1.0
-        pdi = 1e-5
-
-        # index doesn't matter here
-        sphere = sc.Sphere(sc.index.vacuum, d/2)
-        dist = sc.SphereDistribution(sphere, c, pdi)
-
-        polydisperse_structure_factor = sc.structure.Polydisperse(phi, dist)
-        s_poly = polydisperse_structure_factor(ql)
-
-        assert_almost_equal(s_py, s_poly)
-
-        # test that structure factor matches the calculations in Figure 1 of
-        # Ginoza and Yasutomi, Journal of the Physical Society of Japan 1999.
-
-        # Figure 1 curve A peaks and valleys, from digitized figure 1 (includes
-        # the spurious peaks)
-        ql = np.array([0.2909090909090909, 3.2, 5.03030303030303,
-                       5.721212121212122, 6.484848484848484, 7.430303030303031,
-                       8.824242424242424, 8.993939393939394, 9.078787878787878,
-                       9.163636363636364, 9.515151515151516,
-                       12.533333333333333, 15.078787878787878,
-                       15.454545454545455, 15.89090909090909,
-                       18.921212121212122])
-        s_expected = np.array([0.09974380871050384, 0.20905209222886423,
-                               0.7405636208368915, 1.2064901793339027,
-                               1.5125533731853118, 1.2092228864218617,
-                               0.869000853970965, 0.9209222886421862,
-                               0.9960717335610589, 0.9209222886421862,
-                               0.8321093082835184, 1.1081127241673783,
-                               0.9468830059777967, 0.9947053800170794,
-                               0.9359521776259607, 1.042527754056362])
-
-        # results shouldn't depend on d but we need to input anyway
-        d = sc.Quantity("100.0 nm")
-        c = 1.0
-        phi = 0.3
-        # in the paper, D_sigma is the square of the relative deviation, so
-        # D_sigma=1e-4 corresponds to pdi=1e-2
-        pdi = 1e-2
-
-        # index doesn't matter here
-        sphere = sc.Sphere(sc.index.vacuum, d/2)
-        dist = sc.SphereDistribution(sphere, c, pdi)
-
-        polydisperse_structure_factor = sc.structure.Polydisperse(phi, dist)
-        s_poly = polydisperse_structure_factor(ql)
-        # since plot is digitized, we expect agreement only to 1 decimal place
-        assert_almost_equal(s_poly.to_numpy().squeeze(), s_expected, decimal=1)
-
-        # test vectorization over phi and ql
-        structure_factor = sc.structure.Polydisperse(self.phi, dist)
-        s = structure_factor(self.ql)
-        assert s.sizes == {sc.Coord.VOLFRAC: self.phi.shape[0],
-                           "ql": self.ql.shape[0]}
-
-        # make sure that calculation works with ql specified as DataArray
-        ql = xr.DataArray(self.ql, coords = {"ql": self.ql})
-        s = structure_factor(ql)
-        assert s.sizes == {sc.Coord.VOLFRAC: self.phi.shape[0],
-                           "ql": self.ql.shape[0]}
-
-        # ensure that we get same results from a loop
-        s_loop = []
-        for phi in self.phi:
-            structure_factor = sc.structure.Polydisperse(phi, dist)
-            s_loop.append(structure_factor(self.ql))
-        s_loop = xr.concat(s_loop, sc.Coord.VOLFRAC)
-        xr.testing.assert_equal(s, s_loop)
 
     def test_structure_factor_percus_yevick_core_shell(self):
         """Test that the structure factor is the same for core-shell particles
@@ -273,6 +267,147 @@ class TestStructureFactor():
         structure_factor = sc.structure.Interpolated(s_data, ql_data)
         s = structure_factor(ql).to_numpy()
         assert_equal(s[0], 1)
+
+
+class TestPercusYevickMixture():
+    """Tests for the partial structure factors of hard-sphere mixtures"""
+
+    def test_single_species(self):
+        """A mixture with one species should have the same structure factor as
+        the monodisperse Percus-Yevick structure factor.
+
+        """
+        phi = np.array([0.1, 0.3, 0.5])
+        d = sc.Quantity("0.2 um")
+        # start at qd = 0.1 because the monodisperse PercusYevick class loses
+        # precision at small qd. Claude compared the result (without the Taylor
+        # series approximation, which is used below qd=0.01) to a calculation
+        # using 60-digit precision and found that PercusYevick.calculate()'s
+        # error is up to 1e-8 at qd = 0.05 and 3e-10 at qd = 0.1, whereas it
+        # found that PercusYevickMixture is accurate to 1e-12 at qd = 0.1
+        qd = np.linspace(0.1, 30, 300)
+
+        s_mono = sc.structure.PercusYevick(phi)(qd)
+        s_mix = sc.structure.PercusYevickMixture(phi, d, [1.0])(qd)
+
+        # residual differences come from roundoff in the cancellation of the
+        # small-q terms (see above)
+        assert_allclose(s_mix.squeeze().to_numpy(),
+                        s_mono.to_numpy(), atol=1e-9)
+
+    def test_identical_species(self):
+        """Splitting a single species into two species with identical
+        diameters should not change the structure.
+
+        The total structure factor of a mixture is
+            S = sum_ij sqrt(x_i x_j) S_ij,
+        where x_i is the number fraction of species i (Ginoza and Yasutomi,
+        Phys. Rev. E 59, 2060 (1999)). If the two species are identical, S must
+        equal the structure factor of the single species. And if they also have
+        equal number fractions, exchanging the labels of the species changes
+        nothing, so S_11 = S_22.
+
+        """
+        phi = 0.4
+        x = np.array([0.5, 0.5])
+        qd = np.linspace(0.05, 30, 300)
+
+        s = sc.structure.PercusYevickMixture(phi, sc.Quantity("0.2 um"),
+                                             [1.0])(qd).squeeze()
+        s_ij = sc.structure.PercusYevickMixture(phi,
+                                                sc.Quantity([0.2, 0.2], "um"),
+                                                x)(qd).squeeze()
+        s_total = (np.sqrt(np.outer(x, x)) * s_ij).sum((sc.Coord.SIZEIDX,
+                                                        sc.Coord.SIZEIDX2))
+
+        # roundoff in PercusYevickMixture is below 1e-10 for qd >= 0.05
+        assert_allclose(s_total.to_numpy(), s.to_numpy(), atol=1e-9)
+        # partial structure factors should be equal for equal number fractions
+        assert_allclose(s_ij[:, 0, 0].to_numpy(), s_ij[:, 1, 1].to_numpy(),
+                        atol=1e-9)
+
+    def test_dilute_limit(self):
+        """Partial structure factors should approach the Kronecker delta in the
+        dilute limit, where there are no correlations between particles.
+
+        """
+        phi = 1e-8
+        d = sc.Quantity([0.2, 0.02], "um")
+        ql = np.linspace(0.05, 30, 300)
+        s_ij = sc.structure.PercusYevickMixture(phi, d, [0.5, 0.5])(ql)
+
+        # Set tolerance to 10^-6 because S_ij - delta_ij is proportional to phi
+        # at low phi (first order term in Taylor expansion). Claude calculates
+        # a coefficient of at most 8 at these diameters, so atol should be set
+        # to be larger than 1e-8 * 8
+        assert_allclose(s_ij.squeeze().to_numpy(),
+                        np.broadcast_to(np.eye(2), (len(ql), 2, 2)),
+                        atol=1e-6)
+
+    def test_against_mixscatter(self):
+        """Compare to partial structure factors for a three-species mixture
+        calculated with mixscatter 0.2.5 (the code accompanying Diaz Maier et
+        al., J. Appl. Cryst. 57, 1503 (2024)) using
+
+            from mixscatter.mixture import Mixture
+            from mixscatter.liquidstructure import PercusYevick
+            mixture = Mixture(radii, number_fractions)
+            S = PercusYevick(wavevector=q, mixture=mixture,
+                             volume_fraction_total=phi
+                             ).partial_structure_factor
+
+        with radii and q in micrometers and inverse micrometers.
+
+        """
+        radii = sc.Quantity(np.array([0.1, 0.0125, 0.06]), "um")
+        x = np.array([0.2, 0.7, 0.1])
+        phi = 0.4
+        q = sc.Quantity(np.array([0.5, 5.0, 20.0, 50.0]), "1/um")
+
+        s_expected = np.array(
+            [[[0.09625076367538055, -0.11208208163023552, -0.23355734319766283],
+              [-0.11208208168360433, 1.159784320756819, 0.10147589879954941],
+              [-0.23355734315456975, 0.10147589855254283, 0.9990348290361646]],
+             [[0.10158663033907166, -0.11634051318265469, -0.2378053005710935],
+              [-0.11634051318265891, 1.1620158004179717, 0.10105870991128182],
+              [-0.2378053005710921, 0.10105870991126362, 0.9965350806743235]],
+             [[0.2625475011721964, -0.2235655020911028, -0.31680177148378075],
+              [-0.2235655020911028, 1.2106907394660427, 0.08991400014107082],
+              [-0.3168017714837807, 0.08991400014107076, 0.9457103659736575]],
+             [[0.7434473470909518, 0.13079129189261912, 0.021652822577539504],
+              [0.1307912918926191, 0.9959302792929934, -0.07282882113946619],
+              [0.02165282257753951, -0.07282882113946619, 1.054876539945387]]])
+
+        structure_factor = sc.structure.PercusYevickMixture(phi, 2*radii, x)
+        ql = (q * structure_factor.lengthscale).to("").magnitude
+        s_ij = structure_factor(ql)
+
+        # At q = 0.5/um the mixscatter values are not symmetric to within
+        # 2.5e-10 (compare S_12 and S_21), which sets the scale of their
+        # roundoff error
+        assert_allclose(s_ij.squeeze().to_numpy(), s_expected, atol=1e-9)
+
+    def test_dimensions(self):
+        """Partial structure factors should broadcast over wavevectors and
+        volume fractions and have the size-index dimensions last."""
+        phi = np.array([0.2, 0.4])
+        ql = xr.DataArray(np.linspace(1, 50, 7), dims="q")
+        d = sc.Quantity([0.2, 0.05], "um")
+        s_ij = sc.structure.PercusYevickMixture(phi, d, [0.5, 0.5])(ql)
+        assert s_ij.dims == ("q", sc.Coord.VOLFRAC, sc.Coord.SIZEIDX,
+                             sc.Coord.SIZEIDX2)
+        assert s_ij.shape == (7, 2, 2, 2)
+        # partial structure factors are symmetric in the size indices
+        assert_allclose(s_ij.to_numpy(),
+                        np.swapaxes(s_ij.to_numpy(), -1, -2), atol=1e-12)
+
+    def test_input_errors(self):
+        d = sc.Quantity([0.2, 0.05], "um")
+        with pytest.raises(ValueError):
+            sc.structure.PercusYevickMixture(0.4, d, [1.0])
+        with pytest.raises(ValueError):
+            sc.structure.PercusYevickMixture(0.4, d, [0.5, 0.6])
+
 
 @pytest.mark.slow
 def test_structure_factor_data_reflectances():

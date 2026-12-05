@@ -911,12 +911,11 @@ def test_reflection_polydispersity():
 
 
 def test_reflection_polydispersity_mc():
-    """
-    Tests whether the reflectance is what we expect from a simulation on a film
-    of polydisperse particles. The parameters, setup, and expected values
-    come from the montecarlo_tutorial notebook (might need to set the seed in
-    the notebook to get these values).  The setup is slightly different from
-    that in test_reflection_polydispersity()
+    """Regression test for the reflectance from a simulation on a film of
+    polydisperse particles. The parameters and setup came from the
+    montecarlo_tutorial notebook and are slightly different from those in
+    test_reflection_polydispersity().
+
     """
 
     seed = 1
@@ -940,8 +939,19 @@ def test_reflection_polydispersity_mc():
                                              index_matrix, index_medium)
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.6566344888785433
-    T_expected = 0.3433655111214568
+    # These were the values when PolydisperseHardSpheres used the measurable
+    # structure factor, which implicitly used the Rayleigh-Gans-Debye
+    # approximation
+    # R_expected = 0.6566344888785433
+    # T_expected = 0.3433655111214568
+
+    # These expected values were calculated with the new
+    # PolydisperseHardSpheres model, which is a wrapper around
+    # HardSphereMixture. HardSphereMixture uses Mie theory with the partial
+    # structure factors of the discretized size distributions instead of the
+    # measurable structure factor.
+    R_expected = 0.6268571418665038
+    T_expected = 0.37314285813349596
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
@@ -1028,12 +1038,12 @@ def test_detectors_mc():
     assert_almost_equal(refl_renorm, refl_renorm_expected)
 
 
-def test_throw_valueerror_for_polydisperse_core_shells():
-# test that a valueerror is raised when trying to run polydisperse core-shells
-    seed = 1
-    nevents = 10
-    ntrajectories = 5
+def test_layered_spheres_in_distribution_not_implemented():
+    """test that an error is raised when trying to construct a polydisperse
+    model containing layered spheres (specifically, core-shell particles in
+    this test)
 
+    """
     # specify the radii from innermost to outermost layer
     radius_cs = sc.Quantity(np.array([100.0, 150.0]), 'nm')
     # specify the index from innermost to outermost layer
@@ -1047,12 +1057,10 @@ def test_throw_valueerror_for_polydisperse_core_shells():
 
     sphere_dist = sc.SphereDistribution([sphere_cs, sphere_cs_2],
                                         concentration, pdi)
-    model = sc.model.PolydisperseHardSpheres(sphere_dist, volume_fraction,
-                                             index_matrix, index_medium)
 
-    with pytest.raises(ValueError, match="Cannot handle polydispersity"):
-        R_cs, T_cs = calc_montecarlo(model, nevents, ntrajectories, wavelen,
-                                     seed)
+    with pytest.raises(NotImplementedError):
+        sc.model.PolydisperseHardSpheres(sphere_dist, volume_fraction,
+                                         index_matrix, index_medium)
 
 
 def test_surface_roughness():

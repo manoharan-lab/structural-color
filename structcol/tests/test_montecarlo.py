@@ -30,7 +30,7 @@ from .. import montecarlo as mc
 from .. import detector as det
 import numpy as np
 import xarray as xr
-from numpy.testing import assert_equal, assert_almost_equal
+from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
 import pytest
 
 class TestSampling():
@@ -230,6 +230,38 @@ class TestSimulation():
         # nevents+1 but not the direction)
         direction = sim.traj["direction"].isel(event=-1).to_numpy().squeeze()
         assert_equal(direction, np.full_like(direction, np.nan))
+
+    def test_hard_sphere_mixture(self):
+        """Tests that a simulation of a mixture with a single monodisperse
+        species has the same scattering coefficient and phase function as one
+        of a hard-sphere liquid of the same spheres.
+
+        """
+        dist = sc.SphereDistribution(self.sphere, 1.0, 0)
+        mixture_model = sc.model.HardSphereMixture(dist, self.volume_fraction,
+                                                   self.index_matrix,
+                                                   self.index_medium)
+        sim = mc.Simulation(mixture_model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+        sim_hs = mc.Simulation(self.model, self.wavelen, self.nevents,
+                               self.ntrajectories, "film")
+
+        # The two models calculate the Percus-Yevick structure factor with
+        # different formulas, whose roundoff errors grow at small q<d>. At the
+        # smallest angle used in the simulation (0.01 rad), they differ by
+        # about 3e-8
+        assert_allclose(sim.mu_scat.to_numpy(), sim_hs.mu_scat.to_numpy(),
+                        rtol=1e-9)
+        assert_allclose(sim.p.to_numpy(), sim_hs.p.to_numpy(), rtol=1e-7)
+
+        # fine roughness and tracking fields are not supported
+        with pytest.raises(NotImplementedError):
+            mc.Simulation(mixture_model, self.wavelen, self.nevents,
+                          self.ntrajectories, "film", fine_roughness=0.5)
+        with pytest.raises(NotImplementedError):
+            mc.Simulation(mixture_model, self.wavelen, self.nevents,
+                          self.ntrajectories, "film", fields=True)
+
 
 class TestVectorization():
     """Tests that Simulations vectorize over wavelength and volume fraction

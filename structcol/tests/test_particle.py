@@ -22,7 +22,7 @@ Tests for the Particle class and subclasses (in structcol/particle.py)
 """
 
 import numpy as np
-from numpy.testing import assert_equal
+from numpy.testing import assert_equal, assert_allclose
 import pytest
 import structcol as sc
 from pymie import mie
@@ -432,54 +432,239 @@ class TestSphereDistribution():
                                    coords={sc.Coord.SPECIES: np.arange(2)})
         xr.testing.assert_equal(dist.outer_radii, outer_radii)
 
-        # zero polydispersity for species 2 should have been replaced with
-        # finite polydispersity
-        assert_equal(dist.pdi, [pdi[0], dist.polydispersity_bound])
+        # zero polydispersity for species 2 should be stored as given
+        assert_equal(dist.pdi, pdi)
 
-        # at the moment, works only with one or two species, not more
-        with pytest.raises(ValueError, match=r"Can only handle one or two"):
+        # polydispersities must be nonnegative
+        with pytest.raises(ValueError, match=r"nonnegative"):
+            dist = sc.SphereDistribution([sphere1, sphere2],
+                                         concentrations, [0.15, -0.1])
+
+        # more species than concentrations or polydispersities
+        with pytest.raises(ValueError, match=r"one concentration and one"):
             dist = sc.SphereDistribution([sphere1, sphere2, sphere1],
-                                                  concentrations, pdi)
+                                         concentrations, pdi)
 
-    def test_spheredistribution_formfactor(self):
-        concentrations = [0.5, 0.5]
-        pdi = [0.1, 0.2]
-        index_external = sc.index.water
+    def test_spheredistribution_multispecies(self):
+        """Tests that construction with more than two species works, including
+        when there are species with zero concentration.
 
-        radius1 = sc.Quantity(150, 'nm')
-        index1 = sc.index.polystyrene
-        sphere1 = sc.Sphere(index1, radius1)
+        """
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(r, "nm"))
+                   for r in [50, 100, 150]]
 
-        # shouldn't work with two spheres with different refractive indices
-        radius2 = sc.Quantity(180, 'nm')
-        index2 = sc.index.fused_silica
-        sphere2 = sc.Sphere(index2, radius2)
+        # three species, with concentrations that sum to 1 only to within
+        # roundoff (0.7 + 0.2 + 0.1 = 0.9999999999999999)
+        dist = sc.SphereDistribution(spheres, [0.7, 0.2, 0.1],
+                                     [0.1, 0.2, 0.3])
+        assert dist.num_species == 3
+        assert_equal(dist.concentrations, [0.7, 0.2, 0.1])
+        assert_equal(dist.pdi, [0.1, 0.2, 0.3])
 
-        dist = sc.SphereDistribution([sphere1, sphere2],
-                                              concentrations, pdi)
+        # a species with zero concentration is kept, and contributes nothing
+        # (here, to the number density)
+        dist = sc.SphereDistribution(spheres, [0.6, 0.0, 0.4],
+                                     [0.1, 0.2, 0.3])
+        assert dist.num_species == 3
+        assert_equal(dist.concentrations, [0.6, 0.0, 0.4])
+        dist_without = sc.SphereDistribution([spheres[0], spheres[2]],
+                                             [0.6, 0.4], [0.1, 0.3])
+        assert_allclose(dist.number_density(0.5).to("um^(-3)").magnitude,
+                        dist_without.number_density(0.5)
+                        .to("um^(-3)").magnitude, rtol=1e-14)
 
-        wavelength, thetas, _ = sc._parse_input_coords(self.wavelen, self.angles)
-        with pytest.raises(ValueError, match=r"Currently can handle"):
-            dist.form_factor(wavelength, thetas, index_external)
+        # there must be one concentration and one polydispersity per sphere
+        with pytest.raises(ValueError, match=r"one concentration and one"):
+            sc.SphereDistribution(spheres[0], [1.0, 0.0], 0.1)
+        with pytest.raises(ValueError, match=r"one concentration and one"):
+            sc.SphereDistribution(spheres[0], 1.0, [0.1, 0.1])
 
-        # shouldn't work when one or both spheres are layered
-        radius2 = sc.Quantity([0.15, 0.16], 'um')
-        index2 = [sc.index.vacuum, sc.index.polystyrene]
+    def test_spheredistribution_volume_fraction(self):
+        """Tests that volume fractions of the species are proportional to the
+        number fraction of each species times its mean cubed diameter.
 
-        sphere2 = sc.Sphere(index2, radius2)
-        dist = sc.SphereDistribution(sphere2, 1.0, pdi[0])
-        with pytest.raises(ValueError, match=r"Cannot handle polydispersity"):
-            dist.form_factor(wavelength, thetas, index_external)
+        """
+        sphere_small = sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm"))
+        sphere_large = sc.Sphere(sc.index.fused_silica,
+                                 sc.Quantity(100, "nm"))
 
-        dist = sc.SphereDistribution([sphere1, sphere2],
-                                              concentrations, pdi)
-        with pytest.raises(ValueError, match=r"Cannot handle polydispersity"):
-            dist.form_factor(wavelength, thetas, index_external)
+        # equal numbers of monodisperse spheres whose diameters differ by a
+        # factor of 2 have volumes in the ratio 1:8. The tolerances in this
+        # test allow for roundoff in a few arithmetic operations
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [0.5, 0.5],
+                                     [0, 0])
+        vf = dist.volume_fraction()
+        assert vf.dims == (sc.Coord.MAT,)
+        assert_allclose(vf.to_numpy(), [1/9, 8/9], rtol=1e-14)
 
-        # should work with one species
-        dist = sc.SphereDistribution(sphere1, 1.0, 0.0)
-        # when polydispersity is small, should be close to monodisperse form
-        # factor
-        polyff = dist.form_factor(wavelength, thetas, index_external)
-        monoff = sphere1.form_factor(wavelength, thetas, index_external)
-        xr.testing.assert_allclose(polyff, monoff)
+        # the mean cubed diameter of an exponential distribution
+        # (polydispersity 1) is 6 times the cube of the mean diameter, so
+        # equal numbers of monodisperse spheres and exponentially distributed
+        # spheres with the same mean diameter have volumes in the ratio 1:6
+        dist = sc.SphereDistribution([sphere_small, sphere_small], [0.5, 0.5],
+                                     [0, 1])
+        assert_allclose(dist.volume_fraction().to_numpy(), [1/7, 6/7],
+                        rtol=1e-14)
+
+        # with a total volume fraction, the species volume fractions should
+        # be scaled by it, and the matrix should fill the remaining volume
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [0.5, 0.5],
+                                     [0, 0])
+        phi = np.array([0.3, 0.5])
+        vf = dist.volume_fraction(phi)
+        assert vf.dims == (sc.Coord.VOLFRAC, sc.Coord.MAT)
+        assert_allclose(vf.to_numpy(),
+                        [[0.3/9, 0.3*8/9, 0.7], [0.5/9, 0.5*8/9, 0.5]],
+                        rtol=1e-14)
+
+        # a species with zero concentration should occupy no volume
+        dist = sc.SphereDistribution([sphere_small, sphere_large], [1.0, 0.0],
+                                     [0.1, 0.2])
+        assert_equal(dist.volume_fraction(0.5).to_numpy(), [[0.5, 0, 0.5]])
+
+    def test_spheredistribution_effective_index(self):
+        """The effective index of a distribution should reduce to that of a
+        single sphere when the species have the same index or when only one
+        species is present.
+
+        """
+        index_matrix = sc.index.water
+        wavelen = sc.Quantity([400, 500, 600], "nm")
+        phi = np.array([0.2, 0.5])
+        sphere1 = sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm"))
+        sphere2 = sc.Sphere(sc.index.polystyrene, sc.Quantity(150, "nm"))
+        sphere3 = sc.Sphere(sc.index.fused_silica, sc.Quantity(150, "nm"))
+        n_single = sc.EffectiveIndex.from_particle(sphere1, phi,
+                                                   index_matrix)(wavelen)
+
+        # The effective index is found by solving the Bruggeman equation
+        # numerically from the same initial guess. Splitting one material into
+        # two with the same index, or adding one with zero volume fraction,
+        # changes the equation only by roundoff, so the solutions should agree
+        # to near machine precision
+        for dist in [sc.SphereDistribution([sphere1, sphere2], [0.7, 0.3],
+                                           [0.1, 0]),
+                     sc.SphereDistribution([sphere1, sphere3], [1.0, 0.0],
+                                           [0.1, 0])]:
+            n_eff = sc.EffectiveIndex.from_particle(dist, phi,
+                                                    index_matrix)(wavelen)
+            assert_allclose(n_eff.to_numpy(), n_single.to_numpy(),
+                            rtol=1e-12)
+
+        # with species of different indices, the effective index should lie
+        # between those of the single-species systems
+        dist = sc.SphereDistribution([sphere1, sphere3], [0.5, 0.5], [0, 0])
+        n_eff = sc.EffectiveIndex.from_particle(dist, phi,
+                                                index_matrix)(wavelen)
+        n_silica = sc.EffectiveIndex.from_particle(sphere3, phi,
+                                                   index_matrix)(wavelen)
+        assert np.all(n_eff.real < n_single.real)
+        assert np.all(n_eff.real > n_silica.real)
+
+    def test_spheredistribution_n(self):
+        """n of each species should be indexed by species and match the
+        n of the corresponding sphere.
+
+        """
+        wavelen = sc.Quantity([400, 500, 600], "nm")
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(50, "nm")),
+                   sc.Sphere(sc.index.fused_silica, sc.Quantity(150, "nm"))]
+        dist = sc.SphereDistribution(spheres, [0.5, 0.5], [0.1, 0])
+        n = dist.n(wavelen)
+        assert n.dims == (sc.Coord.SPECIES, sc.Coord.WAVELEN)
+        for s, sphere in enumerate(spheres):
+            assert_equal(n.isel({sc.Coord.SPECIES: s}).to_numpy(),
+                         sphere.n(wavelen).to_numpy())
+
+    def test_spheredistribution_layered_not_implemented(self):
+        """Species-level optical properties are not yet implemented for
+        layered spheres.
+
+        """
+        layered = sc.Sphere([sc.index.vacuum, sc.index.polystyrene],
+                            sc.Quantity([0.15, 0.16], "um"))
+        dist = sc.SphereDistribution(layered, 1.0, 0.1)
+        with pytest.raises(NotImplementedError):
+            dist.volume_fraction(0.5)
+        with pytest.raises(NotImplementedError):
+            dist.index_list(sc.index.water)
+        with pytest.raises(NotImplementedError):
+            dist.n(sc.Quantity(400, "nm"))
+
+    def test_spheredistribution_discretize(self):
+        """Tests that discretizing a distribution gives a mixture of discrete
+        sizes with the same number fraction, mean diameter, and mean cubed
+        diameter for each species as the original distribution.
+
+        """
+        spheres = [sc.Sphere(sc.index.polystyrene, sc.Quantity(100, "nm")),
+                   sc.Sphere(sc.index.fused_silica, sc.Quantity(50, "nm"))]
+        concentrations = [0.3, 0.7]
+        num_sizes = 16
+        pdi = [0.2, 0]
+        dist = sc.SphereDistribution(spheres, concentrations, pdi)
+        mixture = dist.discretize(num_sizes)
+
+        # the polydisperse species should have num_sizes discrete size classes,
+        # and the monodisperse species one size, with the diameter of its
+        # sphere
+        assert mixture["diameter"].dims == (sc.Coord.SIZEIDX,)
+        counts = mixture["diameter"].groupby(sc.Coord.SPECIES).count()
+        assert_equal(counts.to_numpy(), [num_sizes, 1])
+        assert_allclose(mixture["diameter"].sel(species=1).to_numpy(),
+                        dist.diameters[1], rtol=1e-14)
+
+        # The number fractions and moments of each species should be exact,
+        # because the quadrature is exact for moments up to 2*num_sizes - 1.
+        # As in TestSchulzQuadrature, rtol=1e-12 allows for roundoff on
+        # different platforms
+        c = mixture["number_fraction"]
+        d = mixture["diameter"]
+        c_by_species = c.groupby(sc.Coord.SPECIES).sum()
+        assert_allclose(c_by_species.to_numpy(), concentrations, rtol=1e-12)
+        assert_allclose(((c * d).groupby(sc.Coord.SPECIES).sum()
+                         / c_by_species).to_numpy(),
+                        dist.diameters, rtol=1e-12)
+        # the discrete mixture should therefore have the same number density
+        # as the distribution
+        number_density = 0.5 / (np.pi/6 * (c * d**3).sum())
+        assert_allclose(number_density.to_numpy(),
+                        dist.number_density(0.5).to_preferred(), rtol=1e-12)
+
+        # a species with zero concentration should be kept, with zero number
+        # fraction at each of its sizes
+        dist = sc.SphereDistribution(spheres, [1.0, 0.0], [0.2, 0.1])
+        mixture = dist.discretize(num_sizes)
+        assert mixture.sizes[sc.Coord.SIZEIDX] == 2*num_sizes
+        assert_equal(mixture["number_fraction"].sel(species=1).to_numpy(), 0)
+
+        # layered spheres are not yet supported
+        layered = sc.Sphere([sc.index.vacuum, sc.index.polystyrene],
+                            sc.Quantity([0.15, 0.16], "um"))
+        with pytest.raises(NotImplementedError):
+            sc.SphereDistribution(layered, 1.0, 0).discretize()
+
+    def test_spheredistribution_number_density(self):
+        """Tests that the number density of a mixture is the total volume
+        fraction divided by the mean sphere volume, pi/6 sum_s c_s <d_s^3>.
+
+        One species has polydispersity p = 1, for which the Schulz
+        distribution is exponential, f(d) = exp(-d/<d>)/<d>, and
+        <d^3> = 3! <d>^3 = 6 <d>^3. The other is monodisperse, so
+        <d^3> = <d>^3.
+
+        """
+        phi = np.array([0.1, 0.5])
+        small = sc.Sphere(sc.index.polystyrene, sc.Quantity("50 nm"))
+        large = sc.Sphere(sc.index.polystyrene, sc.Quantity("150 nm"))
+        concentrations = np.array([0.7, 0.3])
+        dist = sc.SphereDistribution([small, large], concentrations,
+                                     [1.0, 0.0])
+
+        mean_d = np.array([0.1, 0.3])  # um
+        mean_cubed_diameter = mean_d**3 * np.array([6, 1])
+        expected = phi/(np.pi/6 * np.sum(concentrations * mean_cubed_diameter))
+
+        rho = dist.number_density(phi)
+        # differences come only from roundoff
+        assert_allclose(rho.to("um^(-3)").magnitude, expected, rtol=1e-12)
