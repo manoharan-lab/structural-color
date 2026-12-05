@@ -708,6 +708,127 @@ class TestModel():
         xr.testing.assert_allclose(cscat, cscat_loop)
 
 
+class TestHardSphereMixture():
+    """Tests for the HardSphereMixture model."""
+    wavelen = sc.Quantity([450, 550, 650], "nm")
+    # The smallest angle gives q<d> of about 0.2. Below that, the
+    # Percus-Yevick structure factors lose precision to roundoff (see
+    # TestPercusYevickMixture)
+    thetas = sc.Quantity(np.linspace(0.05, np.pi, 200), "rad")
+    ps_sphere = sc.Sphere(sc.index.polystyrene, sc.Quantity(125, "nm"))
+    silica_sphere = sc.Sphere(sc.index.fused_silica, sc.Quantity(60, "nm"))
+    index_medium = sc.index.vacuum
+
+    @pytest.mark.parametrize("index_matrix",
+                             [sc.index.water,
+                              sc.index.ConstantIndex(1.33 + 1e-3j)])
+    def test_single_species(self, index_matrix):
+        """Tests that a mixture with a single monodisperse species scatters
+        like a hard-sphere liquid, in which the differential cross section is
+        the product of the form factor and the structure factor. Checks both
+        nonabsorbing and absorbing media.
+
+        """
+        volume_fraction = np.array([0.2, 0.5])
+        hs_model = sc.model.HardSpheres(self.ps_sphere, volume_fraction,
+                                        index_matrix, self.index_medium)
+        dist = sc.SphereDistribution(self.ps_sphere, 1.0, 0)
+        hs_mixture_model = sc.model.HardSphereMixture(dist, volume_fraction,
+                                                      index_matrix,
+                                                      self.index_medium)
+
+        dscat_hs = hs_model.differential_cross_section(self.wavelen,
+                                                       self.thetas)
+        dscat = hs_mixture_model.differential_cross_section(self.wavelen,
+                                                            self.thetas)
+        assert dscat.dims == dscat_hs.dims
+
+        # The two models calculate the Percus-Yevick structure factor with
+        # different formulas, whose roundoff errors grow at small q<d>. At the
+        # angles used here they differ by less than 1e-10
+        assert_allclose(dscat.to_numpy(), dscat_hs.to_numpy(), rtol=1e-9)
+        assert_allclose((hs_mixture_model.scattering_cross_section(dscat)
+                         .to_numpy()),
+                        (hs_model.scattering_cross_section(dscat_hs)
+                         .to_numpy()), rtol=1e-9)
+        assert_allclose((hs_mixture_model.number_density.to_preferred()
+                         .magnitude),
+                        hs_model.number_density.to_preferred().magnitude,
+                        rtol=1e-14)
+
+    @pytest.mark.parametrize("pdi", [0, 0.2])
+    def test_identical_species(self, pdi):
+        """Tests that splitting a species into two species with identical
+        spheres and size distributions does not change the scattering, since
+        the particles are physically indistinguishable.
+
+        """
+        volume_fraction = 0.5
+        index_matrix = sc.index.water
+        one = sc.SphereDistribution(self.ps_sphere, 1.0, pdi)
+        two = sc.SphereDistribution([self.ps_sphere, self.ps_sphere],
+                                    [0.3, 0.7], [pdi, pdi])
+        dscat_one = (sc.model.HardSphereMixture(one, volume_fraction,
+                                                index_matrix,
+                                                self.index_medium)
+                     .differential_cross_section(self.wavelen, self.thetas))
+        dscat_two = (sc.model.HardSphereMixture(two, volume_fraction,
+                                                index_matrix,
+                                                self.index_medium)
+                     .differential_cross_section(self.wavelen, self.thetas))
+
+        # roundoff in the partial structure factors, as in
+        # test_single_species
+        assert_allclose(dscat_two.to_numpy(), dscat_one.to_numpy(),
+                        rtol=1e-9)
+
+    def test_broad_distribution(self):
+        """Tests that a broad size distribution gives finite, positive cross
+        sections. At 450 nm, the discretized distribution used here includes
+        spheres with size parameters from about 1 to more than 100, so the
+        highest multipole order, which is set by the largest sphere, is far
+        above that needed for the smallest ones.
+
+        """
+        sphere = sc.Sphere(sc.index.polystyrene, sc.Quantity(500, "nm"))
+        dist = sc.SphereDistribution(sphere, 1.0, 0.5)
+        model = sc.model.HardSphereMixture(dist, 0.5, sc.index.water,
+                                           self.index_medium)
+        dscat = model.differential_cross_section(sc.Quantity(450, "nm"),
+                                                 self.thetas)
+        assert np.all(np.isfinite(dscat))
+        assert np.all(dscat >= 0)
+        assert np.all(model.scattering_cross_section(dscat) > 0)
+
+    def test_dilute_limit(self):
+        """In the dilute limit, the spheres scatter independently, so the
+        differential cross section of a mixture should be the number-weighted
+        average of the differential cross sections of the species.
+
+        """
+        # The partial structure factors and effective index differ from their
+        # dilute limits by amounts of order the volume fraction, so the
+        # relative tolerance is a few times the volume fraction
+        volume_fraction = 1e-8
+        index_matrix = sc.index.water
+        concentrations = [0.3, 0.7]
+        dist = sc.SphereDistribution([self.ps_sphere, self.silica_sphere],
+                                     concentrations, [0, 0])
+        dscat = (sc.model.HardSphereMixture(dist, volume_fraction,
+                                            index_matrix, self.index_medium)
+                 .differential_cross_section(self.wavelen, self.thetas))
+
+        dscat_species = [sc.model.HardSpheres(sphere, volume_fraction,
+                                              index_matrix, self.index_medium)
+                         .differential_cross_section(self.wavelen,
+                                                     self.thetas)
+                         for sphere in dist.spheres]
+        dscat_average = (concentrations[0] * dscat_species[0]
+                         + concentrations[1] * dscat_species[1])
+        assert_allclose(dscat.to_numpy(), dscat_average.to_numpy(),
+                        rtol=1e-7)
+
+
 class TestDetector():
     """Tests for the Detector class and derived classes.
     """

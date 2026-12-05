@@ -377,6 +377,10 @@ class Simulation:
         # scatt coeff from Mie theory. We assume that fine roughness particles
         # are in the matrix and not in the effective sample medium.
         if fine_roughness > 0.:
+            if isinstance(model, sc.model.HardSphereMixture):
+                raise NotImplementedError("Fine roughness is not yet "
+                                          "implemented for "
+                                          "HardSphereMixture")
             # We use the same form factor and lengthscale from the existing
             # model. Just need to change the external index to that of the
             # matrix and change the structure factor to a constant. We copy the
