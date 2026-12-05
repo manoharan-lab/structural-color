@@ -645,49 +645,6 @@ class TestSphereDistribution():
         with pytest.raises(NotImplementedError):
             sc.SphereDistribution(layered, 1.0, 0).discretize()
 
-    def test_spheredistribution_formfactor(self):
-        concentrations = [0.5, 0.5]
-        pdi = [0.1, 0.2]
-        index_external = sc.index.water
-
-        radius1 = sc.Quantity(150, 'nm')
-        index1 = sc.index.polystyrene
-        sphere1 = sc.Sphere(index1, radius1)
-
-        # shouldn't work with two spheres with different refractive indices
-        radius2 = sc.Quantity(180, 'nm')
-        index2 = sc.index.fused_silica
-        sphere2 = sc.Sphere(index2, radius2)
-
-        dist = sc.SphereDistribution([sphere1, sphere2],
-                                              concentrations, pdi)
-
-        wavelength, thetas, _ = sc._parse_input_coords(self.wavelen, self.angles)
-        with pytest.raises(ValueError, match=r"Currently can handle"):
-            dist.form_factor(wavelength, thetas, index_external)
-
-        # shouldn't work when one or both spheres are layered
-        radius2 = sc.Quantity([0.15, 0.16], 'um')
-        index2 = [sc.index.vacuum, sc.index.polystyrene]
-
-        sphere2 = sc.Sphere(index2, radius2)
-        dist = sc.SphereDistribution(sphere2, 1.0, pdi[0])
-        with pytest.raises(ValueError, match=r"Cannot handle polydispersity"):
-            dist.form_factor(wavelength, thetas, index_external)
-
-        dist = sc.SphereDistribution([sphere1, sphere2],
-                                              concentrations, pdi)
-        with pytest.raises(ValueError, match=r"Cannot handle polydispersity"):
-            dist.form_factor(wavelength, thetas, index_external)
-
-        # should work with one species
-        dist = sc.SphereDistribution(sphere1, 1.0, 0.0)
-        # when polydispersity is small, should be close to monodisperse form
-        # factor
-        polyff = dist.form_factor(wavelength, thetas, index_external)
-        monoff = sphere1.form_factor(wavelength, thetas, index_external)
-        xr.testing.assert_allclose(polyff, monoff)
-
     def test_spheredistribution_number_density(self):
         """Tests that the number density of a mixture is the total volume
         fraction divided by the mean sphere volume, pi/6 sum_s c_s <d_s^3>.

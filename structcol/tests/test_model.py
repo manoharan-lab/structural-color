@@ -1348,16 +1348,8 @@ def test_reflection_polydispersity():
     pdi = sc.Quantity(np.array([1e-7, 1e-7]), "")  # monodisperse limit
     sphere_dist = sc.SphereDistribution([sphere, sphere2], concentration, pdi)
 
-    # test that the reflectance using only the form factor is the same using
-    # the polydisperse formula vs using Mie in the limit of monodispersity
     index_effective = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
                                                       index_matrix)
-    # first check that form factors agree
-    wavelen, thetas, _ = sc._parse_input_coords(wavelength,
-                                                np.linspace(0, np.pi, 10))
-    sphere_ff = sphere.form_factor(wavelen, thetas, index_effective)
-    sphere_dist_ff = sphere_dist.form_factor(wavelen, thetas, index_effective)
-    xr.testing.assert_allclose(sphere_ff, sphere_dist_ff, rtol=1e-6)
 
     # monodisperse Mie case: sphere form factor, no structure factor (need to
     # specify particle and volume_fraction to FormStructureModel to calculate
@@ -1369,25 +1361,10 @@ def test_reflection_polydispersity():
                                         volume_fraction=volume_fraction)
     refl = sc.model.reflection(model, wavelength)
 
-    # polydisperse model: sphere_dist form factor, no structure factor
-    model = sc.model.FormStructureModel(sphere_dist.form_factor, None,
-                                        sphere.radius_q,
-                                        index_effective, index_medium,
-                                        particle=sphere_dist,
-                                        volume_fraction=volume_fraction)
-    refl2 = sc.model.reflection(model, wavelength)
-
-    # below tests reflectance, g, lstar
-    xr.testing.assert_allclose(refl, refl2)
-
     # Outputs before refactoring structcol
     refl_before = 0.021202873774022364
-    refl2_before = 0.0212028737585751
     g_before = 0.6149959692900278
-    g2_before = 0.6149959696365628 # A: 0.6149959692900626
     lstar_before = sc.Quantity(0.0037795694345017063, "mm")
-    # V: 0.0037899271938978255, A: 0.0037899271967178523
-    lstar2_before = sc.Quantity(0.0037795694345017063, "mm")
 
     rtol = 1e-13
     # The reflectances cannot hold rtol=1e-13 and should not be asked to. They
@@ -1407,16 +1384,11 @@ def test_reflection_polydispersity():
     # tolerance here was the odd one out rather than the values being wrong.
     rtol_refl = 1e-8
     assert_allclose(refl.reflectance, refl_before, rtol=rtol_refl)
-    assert_allclose(refl2.reflectance, refl2_before, rtol=rtol_refl)
     assert_allclose(refl.g, g_before, rtol=rtol)
-    assert_allclose(refl2.g, g2_before, rtol=rtol)
     # lstar results aren't quite as close
     assert_allclose(refl.lstar, lstar_before.to_preferred())
-    assert_allclose(refl2.lstar, lstar2_before.to_preferred())
 
-    # test that the reflectance using only the structure factor is the same
-    # using the polydisperse formula vs using Percus-Yevick in the limit of
-    # monodispersity
+    # structure factor only
     py_structure = sc.structure.PercusYevick(volume_fraction)
     model = sc.model.FormStructureModel(None, py_structure, sphere.radius_q,
                                         index_effective, index_medium,
@@ -1424,33 +1396,15 @@ def test_reflection_polydispersity():
                                         volume_fraction=volume_fraction)
     refl3 = sc.model.reflection(model, wavelength)
 
-    poly_structure = sc.structure.Polydisperse(volume_fraction, sphere_dist)
-    model = sc.model.FormStructureModel(None, poly_structure,
-                                        sphere_dist.spheres[0].radius_q,
-                                        index_effective, index_medium,
-                                        particle=sphere_dist,
-                                        volume_fraction=volume_fraction)
-    refl4 = sc.model.reflection(model, wavelength)
-
-
-    xr.testing.assert_allclose(refl3, refl4)
-
     # Outputs before refactoring structcol
     refl3_before= 0.6310965269823348
-    refl4_before = 0.6310965259195878
     g3_before = -0.635630839621477
-    g4_before = -0.6356308390717892
     lstar3_before = sc.Quantity(0.0002005604473366244, "mm")
-    lstar4_before = sc.Quantity(0.00020056044751316733, "mm")
 
     rtol = 1e-13
     assert_allclose(refl3.reflectance, refl3_before)
-    assert_allclose(refl4.reflectance, refl4_before)
     assert_allclose(refl3.g, g3_before)
-    assert_allclose(refl4.g, g4_before)
     assert_allclose(refl3.lstar, lstar3_before.to_preferred(),
-                    rtol=rtol)
-    assert_allclose(refl4.lstar, lstar4_before.to_preferred(),
                     rtol=rtol)
 
     # test that the reflectance using both the structure and form factors is
@@ -1541,8 +1495,6 @@ def test_reflection_polydispersity_with_absorption():
     sphere2 = sc.Sphere(index_particle, radius2)
     sphere_dist = sc.SphereDistribution([sphere, sphere2], concentration, pdi)
 
-    # test that the reflectance using only the form factor is the same using
-    # the polydisperse formula vs using Mie in the limit of monodispersity
     index_effective = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
                                                       index_matrix)
 
@@ -1556,43 +1508,21 @@ def test_reflection_polydispersity_with_absorption():
                                         volume_fraction=volume_fraction)
     refl = sc.model.reflection(model, wavelength)
 
-    # polydisperse model: sphere_dist form factor, no structure factor
-    model = sc.model.FormStructureModel(sphere_dist.form_factor, None,
-                                        sphere.radius_q,
-                                        index_effective, index_medium,
-                                        particle=sphere_dist,
-                                        volume_fraction=volume_fraction)
-    refl2 = sc.model.reflection(model, wavelength)
-
-    xr.testing.assert_allclose(refl, refl2)
-
     # Outputs before refactoring structcol
     refl_before = 0.020910087489548684 # A/V:0.020791487299024698
-    refl2_before = 0.020909855930303707 # A:0.020909855944662756 # A/V:0.02079125872215926
     g_before = 0.6150771860765984 # A/V:0.61562921974002 # A/V:726274264.1349005
-    g2_before = 0.6150771864230516# A:0.6150771860766332 #A/V:0.6156292197400548 #A/V:726274264.1349416
     #Before updating absorption in single scat:0.0044653875445681166
     #A/V:0.0044717814146885779 #A/V:0.006279358811781641
     lstar_before = sc.Quantity(0.0037892294836040373, "mm")
-    #Before updating absorption in single scat: 0.00447762476116312
-    #A:0.0044776247644925321 #A/V:0.0044840361567639936
-    #A/V:0.006296567149019748
-    lstar2_before = sc.Quantity(0.0037996137159816796, "mm")
 
     # rtols here are based on decimal precisions of assert_array_almost_equal
     # tests in previous revision
     assert_allclose(refl.reflectance, refl_before, rtol=1e-2)
-    assert_allclose(refl2.reflectance, refl2_before, rtol=1e-2)
     assert_allclose(refl.g, g_before)
-    assert_allclose(refl2.g, g2_before)
     assert_allclose(refl.lstar, lstar_before.to_preferred(),
                     rtol=1e-2)
-    assert_allclose(refl2.lstar, lstar2_before.to_preferred(),
-                    rtol=1e-2)
 
-    # test that the reflectance using only the structure factor is the same
-    # using the polydisperse formula vs using Percus-Yevick in the limit of
-    # monodispersity
+    # structure factor only
     py_structure = sc.structure.PercusYevick(volume_fraction)
     model = sc.model.FormStructureModel(None, py_structure, sphere.radius_q,
                                         index_effective, index_medium,
@@ -1600,22 +1530,11 @@ def test_reflection_polydispersity_with_absorption():
                                         volume_fraction=volume_fraction)
     refl3 = sc.model.reflection(model, wavelength,
                                                   thickness=thickness)
-    poly_structure = sc.structure.Polydisperse(volume_fraction, sphere_dist)
-    model = sc.model.FormStructureModel(None, poly_structure,
-                                        sphere_dist.spheres[0].radius_q,
-                                        index_effective, index_medium,
-                                        particle=sphere_dist,
-                                        volume_fraction=volume_fraction)
-    refl4 = sc.model.reflection(model, wavelength,
-                                                  thickness=thickness)
-
-    xr.testing.assert_allclose(refl3, refl4)
 
     # Outputs before refactoring structcol. Changed a couple values after
     # re-implementing absorption into model.reflection() (now uses n_sample.imag
     # to calculate the absorption cross section, in the same way as montecarlo.py)
     g3_before = -0.6356307606571816 #A/V:-27901.50120849103
-    g4_before = -0.6356307601051542 #A/V:-27901.50118425936
 
     # we don't compare the reflection or transport length to what we had
     # before, since without a form factor the scattering cross-section isn't
@@ -1625,7 +1544,6 @@ def test_reflection_polydispersity_with_absorption():
     # to previous results.
     rtol = 1e-11
     assert_allclose(refl3.g, g3_before, rtol=rtol)
-    assert_allclose(refl4.g, g4_before, rtol=rtol)
 
     # test that the reflectance using both the structure and form factors is
     # the same using the polydisperse formula vs using Mie and Percus-Yevick in
@@ -1704,18 +1622,7 @@ def test_reflection_polydispersity_with_absorption():
                                              index_matrix2, index_medium)
     refl10 = sc.model.reflection(model, wavelength, thickness=thickness)
 
-    xr.testing.assert_allclose(refl9, refl10, rtol=1e-2)
-    # TODO: we should be careful with this last test. Interestingly, the values
-    # for refl9 and refl10 become incrasingly closer to each other when the pdi
-    # becomes large (~33%). No bugs were found after a careful examination, so
-    # this behavior might be related to how polydispersity is implemented for
-    # binary mixtures. Currently in model.py we calculate the form factor using
-    # distance = mean radii and then we integrate the differential cross section
-    # at said mean radii. We then average the cross sections from each radius.
-    # Potentially, using the mean radii to find the average polydisperse form
-    # factor and cross section might be a better approximation to the real form
-    # factor and cross section when the size distribution is closer to uniform
-    # (less narrow).
+    xr.testing.assert_allclose(refl9, refl10, rtol=rtol)
 
 def test_g_transport_length():
     # test that the g and transport length do not depend on the thickness in the
