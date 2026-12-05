@@ -34,8 +34,6 @@ import warnings
 import numpy as np
 import structcol as sc
 from pymie import mie
-from scipy.special import factorial
-from scipy.integrate import trapezoid
 import xarray as xr
 
 
@@ -836,51 +834,6 @@ def reflection(model, wavelen,
                                "cscat_transport": transport_cscat})
 
     return model_output
-
-
-def size_distribution(diameter_range, mean, t):
-    """
-    Calculate the Schulz distribution for polydisperse systems. When the
-    polydispersity is small, the Schulz distribution tends to a Gaussian.
-
-    Parameters
-    ----------
-    diameter_range: array
-        Range of diameters of the distribution.
-    mean: 1-element array
-        Mean diameter of the distribution.
-    t: 1-element array
-        'Width' of the distribution. t = (1 - p**2) / p**2, where p is the
-        polydispersity index.
-
-    Returns
-    -------
-    Schulz distribution.
-
-    """
-    if isinstance(diameter_range, sc.Quantity):
-        diameter_range = diameter_range.magnitude
-    if isinstance(diameter_range, sc.Quantity):
-        diameter_range = diameter_range.magnitude
-    if isinstance(mean, sc.Quantity):
-        mean = mean.magnitude
-    if isinstance(t, sc.Quantity):
-        t = t.magnitude
-    if isinstance(t, sc.Quantity):
-        t = t.magnitude
-
-    if t <= 100:
-        schulz = (((t+1)/mean)**(t+1) * diameter_range**t / factorial(t)
-                  * np.exp(-diameter_range/mean*(t+1)))
-        norm = trapezoid(schulz, x=diameter_range)
-        distr = schulz / norm
-    else:
-        std_dev = diameter_range / np.sqrt(t+1)
-        distr = (np.exp(-(diameter_range - mean)**2 / (2 * std_dev**2))
-                 / np.sqrt(2*np.pi*std_dev**2))
-        norm = trapezoid(distr, x=diameter_range)
-        distr = distr/norm
-    return(distr)
 
 
 def fresnel_coeffs(n1, n2, incident_angle):
