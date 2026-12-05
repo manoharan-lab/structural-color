@@ -54,8 +54,6 @@ class TestStructureFactor():
         assert isinstance(s, xr.DataArray)
         assert_equal(s.to_numpy(), np.ones_like(self.ql)*constant)
 
-    @pytest.mark.xfail(reason="StructureFactor.__call__ strips the units of "
-                       "ql without converting them")
     def test_ql_with_dimensions(self):
         """A ql with dimensions of inverse length (a wavevector that was not
         multiplied by a length) should raise an error rather than being
@@ -66,8 +64,6 @@ class TestStructureFactor():
         with pytest.raises(DimensionalityError):
             structure_factor(sc.Quantity("10 1/um"))
 
-    @pytest.mark.xfail(reason="StructureFactor.__call__ strips the units of "
-                       "ql without converting them")
     def test_ql_in_mixed_units(self):
         """A nondimensional ql expressed in mixed units, such as a wavevector
         in 1/um multiplied by a diameter in nm, should be converted to a pure

@@ -54,7 +54,9 @@ class StructureFactor:
         # generate results for all combinations of ql and structural
         # parameters.
         if isinstance(ql, sc.Quantity):
-            ql = ql.magnitude
+            # convert to a pure number, which also raises an error if ql has
+            # dimensions
+            ql = ql.to("").magnitude
         if not isinstance(ql, xr.DataArray):
             ql = np.atleast_1d(ql)
             ql = xr.DataArray(ql, coords={"ql": ql})
@@ -74,8 +76,8 @@ class StructureFactor:
             labeled DataArray if you call the `structure_factor.calculate(ql)`
             method directly, where `structure_factor` is an instance of the
             StructureFactor class. If you use the convenience method
-            `structure_factor(ql)`, you can specify `ql` as a numpy array or
-            xarray DataArray.
+            `structure_factor(ql)`, you can specify `ql` as a numpy array,
+            xarray DataArray, or dimensionless `sc.Quantity`.
 
         Returns:
         -------
