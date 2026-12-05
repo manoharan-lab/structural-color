@@ -345,6 +345,10 @@ class Simulation:
 
         thetas = angles
         if fields:
+            if isinstance(model, sc.model.HardSphereMixture):
+                raise NotImplementedError("Tracking fields is not yet "
+                                          "implemented for "
+                                          "HardSphereMixture")
             # The fields model samples theta and phi from the phase function
             # for x-polarized light, with phi measured from the polarization
             # direction of each packet

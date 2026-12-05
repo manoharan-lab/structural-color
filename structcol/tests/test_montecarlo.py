@@ -254,10 +254,14 @@ class TestSimulation():
                         rtol=1e-9)
         assert_allclose(sim.p.to_numpy(), sim_hs.p.to_numpy(), rtol=1e-7)
 
-        # fine roughness is not supported
+        # fine roughness and tracking fields are not supported
         with pytest.raises(NotImplementedError):
             mc.Simulation(mixture_model, self.wavelen, self.nevents,
                           self.ntrajectories, "film", fine_roughness=0.5)
+        with pytest.raises(NotImplementedError):
+            mc.Simulation(mixture_model, self.wavelen, self.nevents,
+                          self.ntrajectories, "film", fields=True)
+
 
 class TestVectorization():
     """Tests that Simulations vectorize over wavelength and volume fraction
