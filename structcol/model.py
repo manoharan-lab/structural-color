@@ -318,101 +318,6 @@ class HardSpheres(FormStructureModel):
         return self.sphere.number_density(self.volume_fraction)
 
 
-class PolydisperseHardSpheres(FormStructureModel):
-    """Model for scattering from a polydisperse hard-sphere liquid or glass.
-
-    Can handle one or two species. If two species, each species can have its
-    own polydispersity index. Models scattering using the Percus-Yevick
-    structure factor for polydisperse hard spheres and Mie theory for the
-    scattering amplitude.
-
-    TODO: currently makes Rayleigh-Gans-Debye approximation implicitly.  Should
-    be reimplemented to make use of partial structure factors rather than
-    measurable structure factors.
-
-    Attributes
-    ----------
-    sphere_dist : `sc.SphereDistribution` object
-        Distribution of spherical particles that make up the structure.
-    volume_fraction : float
-        total volume fraction of all sphere species
-    index_matrix : `sc.Index` object
-        Index of matrix material between the spheres.  Should be the actual
-        index, not an effective index
-
-    """
-    def __init__(self, sphere_dist, volume_fraction, index_matrix,
-                 index_medium):
-        if sphere_dist.num_species > 2:
-            raise ValueError("PolydisperseHardSpheres can only handle one or "
-                             "two species")
-
-        self.sphere_dist = sphere_dist
-        self.index_matrix = index_matrix
-
-        # for a polydisperse system we use the first mean diameter (of the
-        # bispecies system) to calculate size parameter x.  This is just a
-        # convention.
-        lengthscale = self.sphere_dist.spheres[0].radius_q
-
-        # calculate effective index, assuming that sphere indices are the same
-        sphere = self.sphere_dist.spheres[-1]
-        index_external = sc.EffectiveIndex.from_particle(sphere,
-                                                         volume_fraction,
-                                                         index_matrix)
-
-        structure_factor = sc.structure.Polydisperse(volume_fraction,
-                                                     self.sphere_dist)
-        form_factor = self.sphere_dist.form_factor
-        super().__init__(form_factor, structure_factor, lengthscale,
-                         index_external, index_medium,
-                         volume_fraction=volume_fraction)
-
-    @property
-    def sphere(self):
-        """Representative sphere, for calculations that need a single particle
-        rather than a distribution.
-
-        Used by the field-tracking Monte Carlo to calculate the Mie amplitude
-        scattering matrix, and by the detector to correct the index for total
-        internal reflection when the surface is rough. Polydispersity enters
-        those calculations only through the structure factor and phase
-        function, so a single representative species is enough.
-
-        As with `lengthscale`, we use the first species by convention.
-
-        """
-        return self.sphere_dist.spheres[0]
-
-    def scattering_cross_section(self, diff_cscat):
-        """Special routine to calculate scattering cross section for
-        polydisperse binary mixtures only.
-
-        """
-        wavelen = diff_cscat.coords[sc.Coord.WAVELEN].to_numpy()
-        wavelen = sc.Quantity(wavelen, diff_cscat.attrs[sc.Attr.LENGTH_UNIT])
-        k = sc.wavevector(self.index_external(wavelen))
-
-        conc = self.sphere_dist.concentrations
-        conc = xr.DataArray(conc,
-                            coords={sc.Coord.SPECIES: range(len(conc))})
-
-        if (np.any(np.abs(k.imag) > 0)
-            and (len(self.sphere_dist.spheres) > 1)):
-            # do concentration-average over components
-            cscat = _integrate_intensity(diff_cscat)
-            cscat_total = (cscat * conc).sum(sc.Coord.SPECIES)
-            cscat_total.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
-        else:
-            cscat_total = super().scattering_cross_section(diff_cscat)
-
-        return cscat_total
-
-    @property
-    def number_density(self):
-        return self.sphere_dist.number_density(self.volume_fraction)
-
-
 class HardSphereMixture(Model):
     """Model of scattering from a mixture of hard-sphere species, each of which
     may be polydisperse.
@@ -618,6 +523,26 @@ class HardSphereMixture(Model):
         return self.sphere_dist.number_density(self.volume_fraction)
 
 
+class PolydisperseHardSpheres(HardSphereMixture):
+    """Model of scattering from a polydisperse hard-sphere liquid or glass.
+
+    The spheres can belong to one species or to several, and the size
+    distribution of each species is a Schulz distribution with its own mean
+    diameter and polydispersity.
+
+    This class is the same as `HardSphereMixture`, which describes the
+    calculation, attributes, parameters, and limitations. It serves two
+    functions: (1) it provides a more descriptive class name than
+    `HardSphereMixture` for modeling systems with a single polydisperse
+    species; and (2) it provides backward compatibility for code that uses the
+    PolydisperseHardSpheres class. This code will get updated results based
+    fully on Mie theory rather than a hybrid of Rayleigh-Gans-Debye and Mie,
+    which the old PolydisperseHardSpheres class used.
+
+    """
+    # All methods, including __init__(), are provided by the parent class
+
+
 class Detector:
     """Class to describe far-field detector used in single-scattering
     calculations.
@@ -743,8 +668,6 @@ def reflection(model, wavelen,
     n_medium = model.index_medium(wavelen)
     if isinstance(model, HardSpheres):
         n_particle = model.sphere.n(wavelen)
-    elif isinstance(model, PolydisperseHardSpheres):
-        n_particle = model.sphere_dist.spheres[0].n(wavelen)
     else:
         if hasattr(model, "particle"):
             if isinstance(model.particle, sc.Sphere):
@@ -834,24 +757,6 @@ def reflection(model, wavelen,
     asymmetry = _integrate_intensity(diff_cs_total * cosines)
     # calculate transport cscat
     transport_cscat = _integrate_intensity(diff_cs_total * (1-cosines))
-
-    if (isinstance(model, PolydisperseHardSpheres) and
-        len(model.sphere_dist.concentrations) > 1):
-        # When the system is binary and absorbing, we integrate the
-        # polydisperse differential cross section at the surface of each
-        # component (meaning at a distance of each mean radius). Then we do
-        # a number average the total cross sections.
-        concentration = model.sphere_dist.concentrations
-        conc = xr.DataArray(concentration,
-                            coords = {sc.Coord.SPECIES:
-                                      range(len(concentration))})
-        cscat_detected = (cscat_detected * conc).sum(sc.Coord.SPECIES)
-        cscat_total = (cscat_total * conc).sum(sc.Coord.SPECIES)
-        # Similarly, we calculate the asymmetry parameter integrating at
-        # the surface of each mean component of the binary mixture and then
-        # average
-        asymmetry = (asymmetry * conc).sum(sc.Coord.SPECIES)
-        transport_cscat = (transport_cscat * conc).sum(sc.Coord.SPECIES)
 
     asymmetry_parameter = asymmetry/cscat_total
 

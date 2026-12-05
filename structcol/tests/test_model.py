@@ -183,82 +183,42 @@ class TestModel():
 
     def test_polydispersehardsphere_model(self):
         """tests that PolydisperseHardSphere model construction and
-        differential cross section method work
+        differential cross section method work, and that in the limit of low
+        polydispersity the model gives the same cross sections as the
+        monodisperse HardSpheres model
 
         """
         index_matrix = sc.index.water
         index_medium = sc.index.vacuum
-
-        # single particle species, low volume fraction
-        volume_fraction = 1e-8
-        pdi = 1e-5
+        pdi = 1e-7
         concentration = 1.0
         dist = sc.SphereDistribution(self.ps_sphere, concentration, pdi)
-        model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
-                                                 index_matrix, index_medium)
 
-        # for this low volume fraction, form factor should dominate.  Note that
-        # we vectorize over wavelength
+        # start at a few degrees to avoid division by zero error. Note that we
+        # vectorize over wavelength and (when volume fraction is
+        # non-negligible) over volume fraction
         wavelen = self.wavelen
-        # start at a few degrees to avoid division by zero error
         angles = sc.Quantity(np.linspace(2, 180., 19),
                              "deg").to("rad").magnitude
         angles = xr.DataArray(angles,
                               coords={sc.Coord.THETAIDX: range(len(angles))})
-        wavelength, thetas, _ = sc._parse_input_coords(wavelen, angles)
-        form_model = model.form_factor(wavelength, thetas, index_matrix)
-        form_sphere = dist.spheres[0].form_factor(wavelength, thetas,
-                                                  index_matrix)
-        # monodisperse and polydisperse form factors should be equal at low
-        # polydispersity
-        xr.testing.assert_allclose(form_model, form_sphere)
 
-        # differential scattering cross sections should be very close for
-        # monodisperse and polydisperse models in the limit of low
-        # polydispersity
-        mono_model = sc.model.HardSpheres(self.ps_sphere, volume_fraction,
-                                          index_matrix, index_medium)
-        dscat = model.differential_cross_section(wavelen, angles)
-        dscat_mono = mono_model.differential_cross_section(wavelen, angles)
-        xr.testing.assert_allclose(dscat, dscat_mono)
+        for volume_fraction in [1e-8, [0.4, 0.5, 0.6]]:
+            model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
+                                                     index_matrix,
+                                                     index_medium)
+            mono_model = sc.model.HardSpheres(self.ps_sphere, volume_fraction,
+                                              index_matrix, index_medium)
 
-        # and structure factor should be close to 1
-        n_ext = index_matrix(wavelen)
-        lengthscale = dist.spheres[0].radius_q
-        ql = sc.ql(n_ext, lengthscale, angles)
-        s = model.structure_factor(ql)
-        xr.testing.assert_allclose(s, xr.ones_like(s))
+            # both differential scattering cross sections and scattering cross
+            # sections should be nearly the same for both models
+            dscat = model.differential_cross_section(wavelen, angles)
+            dscat_mono = mono_model.differential_cross_section(wavelen, angles)
+            xr.testing.assert_allclose(dscat, dscat_mono)
 
-        # we check also that the scattering cross sections are the same for the
-        # monodisperse and polydisperse models
-        cscat = model.scattering_cross_section(dscat)
-        cscat_mono = mono_model.scattering_cross_section(dscat_mono)
-        xr.testing.assert_allclose(cscat, cscat_mono)
-
-        # now finite volume fraction, low polydispersity
-        # note that we also test vectorization over volume fraction here
-        volume_fraction = [0.4, 0.5, 0.6]
-        dist = sc.SphereDistribution(self.ps_sphere, concentration, pdi)
-        model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
-                                                 index_matrix, index_medium)
-
-        # structure factor should be almost the same as for a monodisperse
-        # glass
-        mono_model = sc.model.HardSpheres(self.ps_sphere, volume_fraction,
-                                          index_matrix, index_medium)
-
-        s = model.structure_factor(ql)
-        s_mono = mono_model.structure_factor(ql)
-        # tolerance would be 1e-7 but error at 444 nm is about a factor of 10
-        # higher, for some reason
-        # (note: position of VOLFRAC dim is different, so we ignore order)
-        xr.testing.assert_allclose(s, s_mono, rtol=1e-5, check_dim_order=False)
-
-        # and the same as would be calculated from creating a structure factor
-        # directly
-        structure_factor = sc.structure.Polydisperse(volume_fraction, dist)
-        s_poly = structure_factor(ql)
-        xr.testing.assert_equal(s, s_poly)
+            cscat = model.scattering_cross_section(dscat)
+            cscat_mono = mono_model.scattering_cross_section(dscat_mono)
+            xr.testing.assert_allclose(cscat, cscat_mono)
 
     @pytest.mark.parametrize("volume_fraction", [0.01, 0.3, 0.6])
     def test_formstructure_with_data(self, volume_fraction):
@@ -370,14 +330,6 @@ class TestModel():
                                                       index_medium)
         assert_allclose(poly_model.number_density.to("um^(-3)").magnitude,
                         rho_hs.to("um^(-3)").magnitude/6, rtol=1e-12)
-
-    def test_polydispersehardspheres_species_limit(self):
-        """PolydisperseHardSpheres handles only one or two species"""
-        dist = sc.SphereDistribution([self.ps_sphere]*3, [0.5, 0.3, 0.2],
-                                     [0.1, 0.1, 0.1])
-        with pytest.raises(ValueError, match=r"one or two species"):
-            sc.model.PolydisperseHardSpheres(dist, 0.5, sc.index.water,
-                                             sc.index.vacuum)
 
     def test_differential_cross_section(self):
         """Test that the differential cross sections for non-core-shell
@@ -522,52 +474,6 @@ class TestModel():
         #
         # TODO: add more testing of Fu, Sudiarta cross sections in pymie, along
         # with more tests of integrate_intensity_complex_medium()
-
-    @pytest.mark.parametrize("index_matrix", [sc.index.water,
-                                              sc.ConstantIndex(1.59+0.001j)])
-    def test_scattering_cross_section_polydisperse(self, index_matrix):
-        """Test the scattering_cross_section() method for the
-        PolydisperseHardSpheres model
-        """
-        # both the polydisperse form and structure factors are vectorized over
-        # wavelength
-        wavelen = self.wavelen
-        volume_fraction = 0.5
-        index_medium = sc.index.vacuum
-
-        # avoid division by zero error by starting at finite angle
-        angles = sc.Quantity(np.linspace(0.01, np.pi, 20), "rad")
-
-        # check that a binary polydisperse system with the same diameters for
-        # the two components produces the same differential and total cross
-        # sections as a single-component polydisperse system
-        pdi = 0.15
-
-        dist = sc.SphereDistribution(self.ps_sphere, 1.0, pdi)
-        single_model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
-                                                        index_matrix,
-                                                        index_medium)
-        dist = sc.SphereDistribution([self.ps_sphere, self.ps_sphere],
-                                     [0.5, 0.5], [pdi, pdi])
-        binary_model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
-                                                        index_matrix,
-                                                        index_medium)
-
-        # do the calculation using single-species polydisperse model
-        ff_kwargs = {}
-        dscat_1 = single_model.differential_cross_section(wavelen, angles,
-                                                          **ff_kwargs)
-        cscat_1 = single_model.scattering_cross_section(dscat_1)
-
-        # do the calculation using bidisperse polydisperse model
-        ff_kwargs = {}
-
-        dscat_2 = binary_model.differential_cross_section(wavelen, angles,
-                                                          **ff_kwargs)
-        cscat_2 = binary_model.scattering_cross_section(dscat_2)
-
-        xr.testing.assert_equal(dscat_2, dscat_1)
-        xr.testing.assert_allclose(cscat_2, cscat_1, rtol=1e-15)
 
     @pytest.mark.parametrize("volume_fraction", [1e-7, 1e-4, 1e-1, 0.30, 0.50])
     def test_scattering_cross_section_polarization(self, volume_fraction):
