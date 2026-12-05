@@ -23,6 +23,48 @@ Functions for size distributions of particles or of assemblies of particles.
 
 import numpy as np
 import scipy.linalg
+import scipy.stats
+
+
+def schulz_pdf(x, polydispersity):
+    """Calculates the probability density of the Schulz distribution.
+
+    Parameters
+    ----------
+    x : float or array-like
+        diameter divided by the number-averaged diameter <d>
+    polydispersity : float
+        polydispersity index p, the standard deviation of the diameter
+        divided by the mean diameter. Must be positive.
+
+    Returns
+    -------
+    np.array
+        probability density of x. To obtain the probability density of the
+        diameter d, divide by <d>.
+
+    Notes
+    -----
+    The Schulz distribution of x = d/<d> is
+
+        f(x) = (t+1)^(t+1) x^t exp(-(t+1) x) / Gamma(t+1),
+
+    where t = (1 - p^2)/p^2. It is a gamma distribution with shape parameter
+    t + 1 = 1/p^2 and scale parameter p^2, so that its mean is 1 and its
+    standard deviation is p. As p decreases, the distribution tends to a
+    Gaussian. At p = 1 it is exponential, and for p > 1 it diverges at x = 0
+    but remains normalizable.
+
+    We calculate f(x) using `scipy.stats.gamma`, which evaluates the
+    logarithm of the density, so that the result does not overflow when t is
+    large (small polydispersity).
+
+    """
+    if not polydispersity > 0:
+        raise ValueError("polydispersity must be positive")
+
+    return scipy.stats.gamma.pdf(x, a=1/polydispersity**2,
+                                 scale=polydispersity**2)
 
 
 def schulz_quadrature(mean_diameter, polydispersity, num_components):
@@ -56,15 +98,14 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
 
         f(d) = ((t+1)/<d>)^(t+1) d^t exp(-(t+1) d/<d>) / Gamma(t+1),
 
-    where t = (1 - p^2)/p^2 (see `structcol.model.size_distribution()`).
-    Substituting x = (t+1) d/<d> turns an average over f into an integral
-    with weight function x^t exp(-x) on [0, infinity), which is the weight
-    function of the generalized Laguerre polynomials L_n^(t)(x). An N-point
-    Gauss quadrature for this weight function therefore represents the
-    distribution as N discrete components, with diameters
-    d_k = <d> x_k/(t+1), where x_k are the quadrature nodes, and number
-    fractions equal to the normalized quadrature weights. The quadrature is
-    exact for polynomials of degree up to 2N - 1, so the moments <d^n> of
+    where t = (1 - p^2)/p^2 (see `schulz_pdf()`). Substituting x = (t+1) d/<d>
+    turns an average over f into an integral with weight function x^t exp(-x)
+    on [0, infinity), which is the weight function of the generalized Laguerre
+    polynomials L_n^(t)(x). An N-point Gauss quadrature for this weight
+    function therefore represents the distribution as N discrete components,
+    with diameters d_k = <d> x_k/(t+1), where x_k are the quadrature nodes, and
+    number fractions equal to the normalized quadrature weights. The quadrature
+    is exact for polynomials of degree up to 2N - 1, so the moments <d^n> of
     the discrete mixture equal those of the Schulz distribution for
     n <= 2N - 1. In particular, the mean diameter is exact.
 

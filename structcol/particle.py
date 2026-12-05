@@ -404,7 +404,7 @@ class SphereDistribution:
         # (p^2 <d>^2), and skewness (2p) of the distribution, which is a gamma
         # distribution with shape parameter 1/p^2. Equivalently,
         # <d^3> = <d>^3 (t+2)(t+3)/(t+1)^2, where t = (1 - p^2)/p^2 (see
-        # `structcol.model.size_distribution()`), but the expression in terms
+        # `structcol.distribution.schulz_pdf()`), but the expression in terms
         # of p also holds for a monodisperse species (p = 0).
         p = self.pdi
         self.mean_cubed_diameter = (self.diameters_q**3

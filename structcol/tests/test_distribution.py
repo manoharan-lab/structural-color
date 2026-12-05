@@ -23,8 +23,67 @@ Tests for size distributions (in structcol/distribution.py)
 import numpy as np
 from numpy.testing import assert_allclose
 from scipy.special import roots_genlaguerre
+from scipy.integrate import quad
 import pytest
 import structcol as sc
+
+
+class TestSchulzPDF():
+    """Tests for the probability density of the Schulz distribution"""
+
+    @pytest.mark.parametrize("polydispersity", [1.5, 1, 0.5, 0.1, 0.01])
+    def test_moments(self, polydispersity):
+        """The distribution should be normalized and have mean 1 and standard
+        deviation p. We check these through the moments <x^n> for n <= 4,
+        which for the Schulz distribution with t = (1 - p^2)/p^2 are
+
+            <x^n> = prod_{j=1}^{n} (t + j)/(t + 1)
+
+        (see TestSchulzQuadrature.test_moments()).
+
+        """
+        t = (1 - polydispersity**2)/polydispersity**2
+
+        def integrand(x, n):
+            return x**n * sc.distribution.schulz_pdf(x, polydispersity)
+
+        for n in range(5):
+            # splitting the integral at x = 1 ensures that quad() samples the
+            # peak when the distribution is narrow
+            moment = (quad(integrand, 0, 1, args=(n,), epsabs=0)[0]
+                      + quad(integrand, 1, np.inf, args=(n,), epsabs=0)[0])
+            expected = np.prod((t + np.arange(1, n+1))/(t + 1))
+            # differences are less than 3e-12 for p = 0.01 and 1e-13 for
+            # larger p; they come from the numerical integration
+            assert_allclose(moment, expected, rtol=1e-10)
+
+    def test_exponential(self):
+        """At p = 1, the distribution should be exponential"""
+        x = np.linspace(0, 10, 101)
+        assert_allclose(sc.distribution.schulz_pdf(x, 1), np.exp(-x),
+                        rtol=1e-14)
+
+    @pytest.mark.parametrize("polydispersity", [1e-2, 1e-3, 1e-4])
+    def test_gaussian_limit(self, polydispersity):
+        """As p goes to 0, the distribution should tend to a Gaussian with mean
+        1 and standard deviation p, and its calculation should not overflow.
+
+        """
+        z = np.linspace(-3, 3, 61)
+        x = 1 + polydispersity*z
+        gaussian = np.exp(-z**2/2)/(np.sqrt(2*np.pi)*polydispersity)
+
+        # The leading correction to the Gaussian is set by the skewness 2p of
+        # the distribution. Its relative magnitude is (p/3)(z^3 - 3z) (the
+        # first term of the Edgeworth series), which is at most 6p for
+        # |z| <= 3.
+        assert_allclose(sc.distribution.schulz_pdf(x, polydispersity),
+                        gaussian, rtol=7*polydispersity)
+
+    @pytest.mark.parametrize("polydispersity", [0, -0.1])
+    def test_invalid_polydispersity(self, polydispersity):
+        with pytest.raises(ValueError):
+            sc.distribution.schulz_pdf(1, polydispersity)
 
 
 class TestSchulzQuadrature():
