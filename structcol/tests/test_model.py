@@ -694,7 +694,77 @@ class TestHardSphereMixture():
         # reflection() integrates from a scattering angle of 1 degree, where
         # q<d> is below 0.1 and the two Percus-Yevick calculations differ by
         # roundoff of up to about 2e-10 (see test_single_species)
-        xr.testing.assert_allclose(refl, refl_hs, rtol=1e-9)
+        xr.testing.assert_allclose(refl, refl_hs, rtol=1e-9, atol=0)
+
+    def test_species_order(self):
+        """Tests that the order in which the species are listed does not
+        change the single-scattering reflectance, asymmetry parameter, or
+        transport length.
+
+        """
+        wavelength = sc.Quantity(500.0, "nm")
+        volume_fraction = 0.5
+        index_particle = sc.ConstantIndex(1.5)
+        index_matrix = sc.ConstantIndex(1.0)
+        large = sc.Sphere(index_particle, sc.Quantity("120.0 nm"))
+        med = sc.Sphere(index_particle, sc.Quantity("100.0 nm"))
+        small = sc.Sphere(index_particle, sc.Quantity("90.0 nm"))
+        concentrations = [0.3, 0.0, 0.7]
+        pdi = [0.1, 0.2, 1.0]
+
+        dist = sc.SphereDistribution([large, med, small], concentrations, pdi)
+        # permute the values of the concentrations & pdi but make sure each
+        # still corresponds to the same sphere type
+        permutation = [2, 0, 1]
+        concentrations_permuted = [concentrations[j] for j in permutation]
+        pdi_permuted = [pdi[j] for j in permutation]
+        dist_permuted = sc.SphereDistribution([small, large, med],
+                                              concentrations_permuted,
+                                              pdi_permuted)
+        refl = sc.model.reflection(
+            sc.model.HardSphereMixture(dist, volume_fraction, index_matrix,
+                                       self.index_medium), wavelength)
+        refl_permuted = sc.model.reflection(
+            sc.model.HardSphereMixture(dist_permuted, volume_fraction,
+                                       index_matrix, self.index_medium),
+            wavelength)
+
+        # the two calculations differ only in the order of the sums over size
+        # indices, so they should agree to within roundoff
+        xr.testing.assert_allclose(refl, refl_permuted, rtol=1e-12, atol=0)
+
+    @pytest.mark.parametrize("radii, concentrations",
+                             [([120.0], [1.0]),
+                              ([120.0, 150.0], [0.9, 0.1])])
+    def test_weak_absorption_limit(self, radii, concentrations):
+        """Tests that a sample in which the particles and matrix have a
+        vanishingly small imaginary index gives the same single-scattering
+        results as a nonabsorbing one, for one and two broad, polydisperse
+        species.
+
+        """
+        wavelength = sc.Quantity(500.0, "nm")
+        volume_fraction = 0.5
+        thickness = sc.Quantity("10.0 um")
+        radii = sc.Quantity(radii, "nm")
+        pdi = [0.33] * len(radii)
+
+        refl = {}
+        for i, imag in enumerate([0, 1e-20]):
+            index_particle = sc.ConstantIndex(1.5 + imag*1j)
+            index_matrix = sc.ConstantIndex(1.0 + imag*1j)
+            spheres = [sc.Sphere(index_particle, radius) for radius in radii]
+            dist = sc.SphereDistribution(spheres, concentrations, pdi)
+            model = sc.model.HardSphereMixture(dist, volume_fraction,
+                                               index_matrix,
+                                               self.index_medium)
+            refl[i] = sc.model.reflection(model, wavelength,
+                                          thickness=thickness)
+
+        # the absorbing calculation includes the attenuation and
+        # Sudiarta-Chylek factors, which differ from 1 by about 1e-20, so the
+        # results should agree to within roundoff
+        xr.testing.assert_allclose(refl[0], refl[1], rtol=1e-13, atol=0)
 
     @pytest.mark.parametrize("pdi", [0, 0.2])
     def test_identical_species(self, pdi):
@@ -1334,7 +1404,12 @@ def test_reflection_absorbing_matrix():
     xr.testing.assert_allclose(refl_bg1, refl_bg3, rtol=rtol)
 
 
-def test_reflection_polydispersity():
+def test_reflection_regression():
+    """tests that reflection() returns the same values for single-scattering
+    calculations (in the absence of absorption) as in previous versions of
+    the package
+
+    """
     wavelength = sc.Quantity(500.0, "nm")
     volume_fraction = 0.5
     radius = sc.Quantity("120.0 nm")
@@ -1342,11 +1417,6 @@ def test_reflection_polydispersity():
     index_medium = sc.ConstantIndex(1.0)
     index_particle = sc.ConstantIndex(1.5)
     sphere = sc.Sphere(index_particle, radius)
-    radius2 = sc.Quantity("120.0 nm")
-    sphere2 = sc.Sphere(index_particle, radius2)
-    concentration = sc.Quantity(np.array([0.9,0.1]), "")
-    pdi = sc.Quantity(np.array([1e-7, 1e-7]), "")  # monodisperse limit
-    sphere_dist = sc.SphereDistribution([sphere, sphere2], concentration, pdi)
 
     index_effective = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
                                                       index_matrix)
@@ -1379,9 +1449,10 @@ def test_reflection_polydispersity():
     #
     # g does hold 1e-13, and is left there: it is a ratio of two integrals
     # computed the same way, so the correlated rounding cancels out of it.
-    # Note also that the refl3..refl6 comparisons further down already run at
-    # the assert_allclose default of 1e-7 and pass with the same drift, so the
-    # tolerance here was the odd one out rather than the values being wrong.
+    # Note also that the refl3 and refl5 comparisons further down already run
+    # at the assert_allclose default of 1e-7 and pass with the same drift, so
+    # the tolerance here was the odd one out rather than the values being
+    # wrong.
     rtol_refl = 1e-8
     assert_allclose(refl.reflectance, refl_before, rtol=rtol_refl)
     assert_allclose(refl.g, g_before, rtol=rtol)
@@ -1407,93 +1478,35 @@ def test_reflection_polydispersity():
     assert_allclose(refl3.lstar, lstar3_before.to_preferred(),
                     rtol=rtol)
 
-    # test that the reflectance using both the structure and form factors is
-    # the same using the polydisperse formula vs using Mie and Percus-Yevick in
-    # the limit of monodispersity
+    # both form and structure factors (HardSpheres model)
     model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
                                  index_medium)
     refl5 = sc.model.reflection(model, wavelength)
-    model = sc.model.PolydisperseHardSpheres(sphere_dist, volume_fraction,
-                                             index_matrix, index_medium)
-    refl6 = sc.model.reflection(model, wavelength)
-
-    xr.testing.assert_allclose(refl5, refl6)
 
     # Outputs before refactoring structcol
     refl5_before = 0.2685710414987676
-    refl6_before = 0.2685710407296461
     g5_before = -0.17681566915117486
-    g6_before = -0.1768156684026972
     lstar5_before = sc.Quantity(0.011593280877304636, "mm")
-    # A/V: 0.011625051809100308
-    lstar6_before = sc.Quantity(0.011593280876210265, "mm")
 
     assert_allclose(refl5.reflectance, refl5_before)
-    assert_allclose(refl6.reflectance, refl6_before)
     assert_allclose(refl5.g, g5_before)
-    assert_allclose(refl6.g, g6_before)
     assert_allclose(refl5.lstar, lstar5_before.to_preferred())
-    assert_allclose(refl6.lstar, lstar6_before.to_preferred())
 
-    # test that the reflectance is the same for a polydisperse monospecies
-    # and a bispecies with equal types of particles
-    concentration_mono = sc.Quantity(1., "")
-    concentration_bi = sc.Quantity(np.array([0.3,0.7]), "")
-    pdi_mono = 1e-1
-    pdi_bi = sc.Quantity(np.array([1e-1, 1e-1]), "")
-    dist_mono = sc.SphereDistribution(sphere, concentration_mono, pdi_mono)
-    dist_bi = sc.SphereDistribution([sphere, sphere2], concentration_bi,
-                                    pdi_bi)
 
-    model_mono = sc.model.PolydisperseHardSpheres(dist_mono, volume_fraction,
-                                                  index_matrix, index_medium)
-    model_bi = sc.model.PolydisperseHardSpheres(dist_bi, volume_fraction,
-                                                index_matrix, index_medium)
-    refl7 = sc.model.reflection(model_mono, wavelength)
-    refl8 = sc.model.reflection(model_bi, wavelength)
+def test_reflection_with_absorption_regression():
+    """tests that reflection() returns the same values for single-scattering
+    calculations (in the presence of absorption) as in previous versions of
+    the package
 
-    # reflectance, g, lstar should all be almost exactly the same
-    rtol = 1e-14
-    xr.testing.assert_allclose(refl7, refl8, rtol=rtol)
-
-    # test that the reflectance is the same regardless of the order in which
-    # the radii are specified
-    radius3 = sc.Quantity("90.0 nm")
-    sphere3 = sc.Sphere(index_particle, radius3)
-    concentration3 = sc.Quantity(np.array([0.5,0.5]), "")
-    dist_13 = sc.SphereDistribution([sphere, sphere3], concentration3, pdi_bi)
-    dist_31 = sc.SphereDistribution([sphere3, sphere], concentration3, pdi_bi)
-
-    model_13 = sc.model.PolydisperseHardSpheres(dist_13, volume_fraction,
-                                                index_matrix, index_medium)
-    refl9 = sc.model.reflection(model_13, wavelength)
-    model_31 = sc.model.PolydisperseHardSpheres(dist_31, volume_fraction,
-                                                index_matrix, index_medium)
-    refl10 = sc.model.reflection(model_31, wavelength)
-
-    # reflectance, g, lstar should be almost exactly the same
-    rtol = 1e-13
-    xr.testing.assert_allclose(refl9, refl10, rtol=rtol)
-
-# many tests are repeated here from test_reflection_polydispersity, but some
-# have variations (for example, finite thickness). Also tolerances on the
-# asserts are different. So we keep as a separate test instead of using
-# pytest.mark.parametrize, even though there is some duplication of previous
-# tests.
-def test_reflection_polydispersity_with_absorption():
+    """
     wavelength = sc.Quantity(500.0, "nm")
     volume_fraction = 0.5
     radius = sc.Quantity("120.0 nm")
     index_matrix = sc.ConstantIndex(1.0+0.0003j)
     index_medium = sc.ConstantIndex(1.0)
     index_particle = sc.ConstantIndex(1.5+0.0005j)
-    radius2 = sc.Quantity("120.0 nm")
-    concentration = sc.Quantity(np.array([0.9,0.1]), "")
-    pdi = sc.Quantity(np.array([1e-7, 1e-7]), "")  # monodisperse limit
     thickness = sc.Quantity("10.0 um")
     sphere = sc.Sphere(index_particle, radius)
-    sphere2 = sc.Sphere(index_particle, radius2)
-    sphere_dist = sc.SphereDistribution([sphere, sphere2], concentration, pdi)
 
     index_effective = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
                                                       index_matrix)
@@ -1545,84 +1558,26 @@ def test_reflection_polydispersity_with_absorption():
     rtol = 1e-11
     assert_allclose(refl3.g, g3_before, rtol=rtol)
 
-    # test that the reflectance using both the structure and form factors is
-    # the same using the polydisperse formula vs using Mie and Percus-Yevick in
-    # the limit of monodispersity
+    # both form and structure factors (HardSpheres model)
     model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
                                  index_medium)
     refl5 = sc.model.reflection(model, wavelength, thickness=thickness)
-    model = sc.model.PolydisperseHardSpheres(sphere_dist, volume_fraction,
-                                             index_matrix, index_medium)
-    refl6 = sc.model.reflection(model, wavelength, thickness=thickness)
-
-    xr.testing.assert_allclose(refl5, refl6)
 
     # Outputs before refactoring structcol
     refl5_before = 0.11395667616828457 # A/V:0.11277597784758357
-    refl6_before = 0.11377420192668616 #A/V:0.11259532698024184
     g5_before = -0.176272600668118 # A/V:-0.17376384100464944 #A/V:-209.15733480514967
-    g6_before = -0.1762725998533963 # A/V:-0.17376384019461683 #A/V:-209.1573338372998
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825
     lstar5_before = sc.Quantity(0.01163694691, "mm")
-    #Before updating absorption in single scat: A/V:0.013847726256293521
-    #A/V:0.013442386605693767
-    lstar6_before = sc.Quantity(0.011668837507, "mm")
 
     # output values above for reflectances are off by almost 10%. rtols based
     # on previous revision's (decimal) tolerances for
     # assert_array_almost_equal()
     assert_allclose(refl5.reflectance, refl5_before, rtol=1e-1)
-    assert_allclose(refl6.reflectance, refl6_before, rtol=1e-1)
     assert_allclose(refl5.g, g5_before)
-    assert_allclose(refl6.g, g6_before)
     assert_allclose(refl5.lstar, lstar5_before.to_preferred(),
                     rtol=1e-2)
-    assert_allclose(refl6.lstar, lstar6_before.to_preferred(),
-                    rtol=1e-2)
 
-    # test that the reflectances are (almost) the same when using an
-    # almost-non-absorbing vs an non-absorbing polydisperse system
-    ## When there is 1 mean diameter
-    index_matrix2 = sc.ConstantIndex(1.0+1e-20j)
-    index_matrix2_real = sc.ConstantIndex(1.0)
-    index_particle2 = sc.ConstantIndex(1.5+1e-20j)
-    index_particle2_real = sc.ConstantIndex(1.5)
-    radius2 = sc.Quantity("150.0 nm")
-    pdi2 = sc.Quantity(np.array([0.33, 0.33]), "")
-
-    sphere = sc.Sphere(index_particle2, radius)
-    sphere_real = sc.Sphere(index_particle2_real, radius)
-    dist_real = sc.SphereDistribution(sphere_real, concentrations=1.0,
-                                      polydispersities=pdi2[0])
-    model = sc.model.PolydisperseHardSpheres(dist_real, volume_fraction,
-                                             index_matrix2_real, index_medium)
-    refl7 = sc.model.reflection(model, wavelength, thickness=thickness)
-
-    dist = sc.SphereDistribution(sphere, concentrations=1.0,
-                                 polydispersities=pdi2[0])
-    model = sc.model.PolydisperseHardSpheres(dist, volume_fraction,
-                                             index_matrix2, index_medium)
-    refl8 = sc.model.reflection(model, wavelength, thickness=thickness)
-
-    rtol = 1e-13
-    xr.testing.assert_allclose(refl7, refl8, rtol=rtol)
-
-    ## When there are 2 mean diameters
-    sphere2_real = sc.Sphere(index_particle2_real, radius2)
-    dist2_real = sc.SphereDistribution([sphere_real, sphere2_real],
-                                       concentration, pdi2)
-    model = sc.model.PolydisperseHardSpheres(dist2_real, volume_fraction,
-                                             index_matrix2_real, index_medium)
-    refl9 = sc.model.reflection(model, wavelength, thickness=thickness)
-    sphere2 = sc.Sphere(index_particle2, radius2)
-    dist2 = sc.SphereDistribution([sphere, sphere2],
-                                  concentration, pdi2)
-    model = sc.model.PolydisperseHardSpheres(dist2, volume_fraction,
-                                             index_matrix2, index_medium)
-    refl10 = sc.model.reflection(model, wavelength, thickness=thickness)
-
-    xr.testing.assert_allclose(refl9, refl10, rtol=rtol)
 
 def test_g_transport_length():
     # test that the g and transport length do not depend on the thickness in the
