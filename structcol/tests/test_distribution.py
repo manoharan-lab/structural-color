@@ -102,15 +102,15 @@ class TestSchulzQuadrature():
             <d^n> = <d>^n prod_{j=1}^{n} (t + j)/(t + 1)
 
         """
-        num_components = 16
+        num_sizes = 16
         mean = sc.Quantity("0.2 um")
         t = (1 - polydispersity**2)/polydispersity**2
 
         diameters, x = sc.distribution.schulz_quadrature(mean, polydispersity,
-                                                         num_components)
+                                                         num_sizes)
         d = (diameters/mean).to("").magnitude
 
-        n = np.arange(2*num_components)
+        n = np.arange(2*num_sizes)
         moments = np.array([np.sum(x * d**k) for k in n])
         expected = np.array([np.prod((t + np.arange(1, k+1))/(t + 1))
                              for k in n])
@@ -127,13 +127,13 @@ class TestSchulzQuadrature():
 
         """
         polydispersity = 0.3
-        num_components = 16
+        num_sizes = 16
         mean = sc.Quantity("0.2 um")
         t = (1 - polydispersity**2)/polydispersity**2
 
         diameters, x = sc.distribution.schulz_quadrature(mean, polydispersity,
-                                                         num_components)
-        nodes, weights = roots_genlaguerre(num_components, t)
+                                                         num_sizes)
+        nodes, weights = roots_genlaguerre(num_sizes, t)
 
         # differences are 4e-15 (relative) for the nodes and 5e-16
         # (absolute) for the weights
@@ -148,13 +148,13 @@ class TestSchulzQuadrature():
         that are positive and sum to 1, and the requested mean diameter.
 
         """
-        num_components = 8
+        num_sizes = 8
         diameters, x = sc.distribution.schulz_quadrature(sc.Quantity("200 nm"),
-                                                         0.1, num_components)
+                                                         0.1, num_sizes)
 
         # diameters should have units of length (otherwise the conversion
         # fails), with one diameter per component
-        assert diameters.to("um").magnitude.shape == (num_components,)
+        assert diameters.to("um").magnitude.shape == (num_sizes,)
         # diameters should be distinct and in increasing order
         assert np.all(np.diff(diameters.magnitude) > 0)
         # number fractions should be positive and sum to 1.  As in

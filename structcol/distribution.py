@@ -67,7 +67,7 @@ def schulz_pdf(x, polydispersity):
                                  scale=polydispersity**2)
 
 
-def schulz_quadrature(mean_diameter, polydispersity, num_components):
+def schulz_quadrature(mean_diameter, polydispersity, num_sizes):
     """Discretizes a Schulz distribution of diameters into a mixture of
     discrete components, using Gauss-Laguerre quadrature.
 
@@ -82,14 +82,14 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
     polydispersity : float
         polydispersity index p, the standard deviation of the diameter
         divided by the mean diameter. Must be positive.
-    num_components : int
+    num_sizes : int
         number of discrete components
 
     Returns
     -------
-    diameters : structcol.Quantity [length], shape (num_components,)
+    diameters : structcol.Quantity [length], shape (num_sizes,)
         diameters of the components, in increasing order
-    number_fractions : np.array, shape (num_components,)
+    number_fractions : np.array, shape (num_sizes,)
         number fractions of the components, which sum to 1
 
     Notes
@@ -140,7 +140,7 @@ def schulz_quadrature(mean_diameter, polydispersity, num_components):
     t = (1 - polydispersity**2)/polydispersity**2
 
     # Jacobi matrix for the monic generalized Laguerre polynomials
-    n = np.arange(num_components)
+    n = np.arange(num_sizes)
     alpha = 2*n + t + 1
     sqrt_beta = np.sqrt(n[1:]*(n[1:] + t))
 
