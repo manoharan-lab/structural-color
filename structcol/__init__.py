@@ -51,6 +51,7 @@ from pymie import mie
 from . import refractive_index as index
 from .refractive_index import (Index, EffectiveIndex, ConstantIndex,
                                InterpolatedIndex)
+from . import distribution
 from .particle import Particle, Sphere, SphereDistribution
 from . import structure, model
 

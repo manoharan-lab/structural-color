@@ -23,7 +23,6 @@ methods for calculating form factors from such particles.
 """
 
 import numpy as np
-import scipy.linalg
 import xarray as xr
 import structcol as sc
 from pymie import mie
@@ -559,9 +558,10 @@ class SphereDistribution:
 
         The size distribution of each polydisperse species is discretized into
         `num_sizes` diameters using Gauss-Laguerre quadrature (see
-        `schulz_quadrature()`). Each monodisperse species contributes a single
-        diameter. The result can be used to calculate partial structure factors
-        (see `structcol.structure.PercusYevickMixture`).
+        `sc.distribution.schulz_quadrature()`). Each monodisperse species
+        contributes a single diameter. The result can be used to calculate
+        partial structure factors (see
+        `structcol.structure.PercusYevickMixture`).
 
         Parameters
         ----------
@@ -614,8 +614,9 @@ class SphereDistribution:
             # polydisperse species are discretized into size classes before
             # their diameters are appended
             else:
-                d, x = schulz_quadrature(self.diameters_q[s], self.pdi[s],
-                                         num_sizes)
+                d, x = sc.distribution.schulz_quadrature(self.diameters_q[s],
+                                                         self.pdi[s],
+                                                         num_sizes)
                 d = d.to(units).magnitude
             diameters.append(d)
             number_fractions.append(self.concentrations[s] * x)
@@ -631,95 +632,6 @@ class SphereDistribution:
                                        dims=sc.Coord.SIZEIDX, coords=coords)
         return xr.Dataset({"diameter": diameter,
                            "number_fraction": number_fraction})
-
-
-def schulz_quadrature(mean_diameter, polydispersity, num_components):
-    """Discretizes a Schulz distribution of diameters into a mixture of
-    discrete components, using Gauss-Laguerre quadrature.
-
-    The diameters and number fractions returned by this function can be used
-    as the species of a `structcol.structure.PercusYevickMixture`, so that a
-    polydisperse species is represented as a mixture of monodisperse ones.
-
-    Parameters
-    ----------
-    mean_diameter : structcol.Quantity [length]
-        number-averaged diameter of the distribution
-    polydispersity : float
-        polydispersity index p, the standard deviation of the diameter
-        divided by the mean diameter. Must be positive.
-    num_components : int
-        number of discrete components
-
-    Returns
-    -------
-    diameters : structcol.Quantity [length], shape (num_components,)
-        diameters of the components, in increasing order
-    number_fractions : np.array, shape (num_components,)
-        number fractions of the components, which sum to 1
-
-    Notes
-    -----
-    The Schulz distribution of diameters d with mean <d> is
-
-        f(d) = ((t+1)/<d>)^(t+1) d^t exp(-(t+1) d/<d>) / Gamma(t+1),
-
-    where t = (1 - p^2)/p^2 (see `structcol.model.size_distribution()`).
-    Substituting x = (t+1) d/<d> turns an average over f into an integral
-    with weight function x^t exp(-x) on [0, infinity), which is the weight
-    function of the generalized Laguerre polynomials L_n^(t)(x). An N-point
-    Gauss quadrature for this weight function therefore represents the
-    distribution as N discrete components, with diameters
-    d_k = <d> x_k/(t+1), where x_k are the quadrature nodes, and number
-    fractions equal to the normalized quadrature weights. The quadrature is
-    exact for polynomials of degree up to 2N - 1, so the moments <d^n> of
-    the discrete mixture equal those of the Schulz distribution for
-    n <= 2N - 1. In particular, the mean diameter is exact.
-
-    The weight function is integrable, and the quadrature valid, for t > -1,
-    which holds for any p > 0. At p = 1, t = 0 and the distribution is
-    exponential. For p > 1, t < 0 and f(d) diverges at d = 0 but remains
-    normalizable.
-
-    We calculate the nodes and weights from the eigenvalues and eigenvectors
-    of the Jacobi matrix (DLMF eqs. 3.5.30-3.5.32 [1]_), rather than from
-    closed-form expressions for the weights. Those expressions contain
-    gamma functions and Laguerre polynomials of order N + 1 with parameter
-    t, which overflow when t is large (small polydispersity). The Jacobi
-    matrix is the symmetric tridiagonal matrix with diagonal elements
-    alpha_n = 2n + t + 1 and off-diagonal elements sqrt(beta_n), where
-    beta_n = n(n + t). These are the coefficients of the three-term
-    recurrence x p_n = p_{n+1} + alpha_n p_n + beta_n p_{n-1} for the monic
-    polynomials p_n = (-1)^n n! L_n^(t), which follows from the recurrence
-    for L_n^(t) (DLMF eq. 18.9.1 and Table 18.9.1 [1]_). The nodes are the
-    eigenvalues, and each normalized weight is the square of the first
-    component of the corresponding normalized eigenvector.
-
-    References
-    ----------
-    [1] F. W. J. Olver et al., eds., NIST Digital Library of Mathematical
-    Functions, https://dlmf.nist.gov/3.5 and https://dlmf.nist.gov/18.9
-
-    """
-    if not polydispersity > 0:
-        raise ValueError("polydispersity must be positive")
-
-    t = (1 - polydispersity**2)/polydispersity**2
-
-    # Jacobi matrix for the monic generalized Laguerre polynomials
-    n = np.arange(num_components)
-    alpha = 2*n + t + 1
-    sqrt_beta = np.sqrt(n[1:]*(n[1:] + t))
-
-    nodes, eigenvectors = scipy.linalg.eigh_tridiagonal(alpha, sqrt_beta)
-    number_fractions = eigenvectors[0]**2
-    # the eigenvectors are normalized, so the weights already sum to 1 to
-    # within roundoff
-    number_fractions = number_fractions/np.sum(number_fractions)
-
-    diameters = mean_diameter * nodes/(t + 1)
-
-    return diameters, number_fractions
 
 
 def _form_factor(m, x, angles, kd=None, phis=None,
