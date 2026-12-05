@@ -874,13 +874,18 @@ def reflection(model, wavelen,
     # density, which must be specified if using FormStructureModel
     if np.any(np.abs(n_sample.imag) > 0.0) and rho is not None:
         # The absorption coefficient can be calculated from the imaginary
-        # component of the samples's refractive index
+        # component of the sample's refractive index
         # (below, we ensure proper broadcasting against other dims in n_sample,
         # such as volume_fraction)
         wavelen_da = xr.DataArray(wavelen.magnitude,
                                   coords={sc.Coord.WAVELEN: wavelen.magnitude})
         mu_abs = 4 * np.pi * n_sample.imag / wavelen_da
         cabs_total = mu_abs / rho
+    elif (isinstance(model, HardSphereMixture)
+          and np.all(np.abs(n_sample.imag) == 0.0)):
+        # The effective index of a mixture is calculated from the indices of
+        # all of its species, so it is real only if no species absorbs
+        cabs_total = 0
     elif np.all(np.abs(n_sample.imag) == 0.0) and n_particle is not None:
         if isinstance(model, HardSpheres):
             x = sc.size_parameter(n_sample, model.sphere.radius_q)

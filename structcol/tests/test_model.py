@@ -756,6 +756,40 @@ class TestHardSphereMixture():
                         hs_model.number_density.to_preferred().magnitude,
                         rtol=1e-14)
 
+    @pytest.mark.parametrize("index_particle, index_matrix",
+                             [(sc.index.polystyrene, sc.index.water),
+                              (sc.index.polystyrene,
+                               sc.index.ConstantIndex(1.33 + 1e-3j)),
+                              (sc.index.ConstantIndex(1.59 + 0.01j),
+                               sc.index.water)])
+    def test_reflection_single_species(self, index_particle, index_matrix):
+        """Tests that the single-scattering reflectance, asymmetry parameter,
+        transport length, and cross sections of a mixture with a single
+        monodisperse species are the same as those of a hard-sphere liquid,
+        for nonabsorbing samples and samples in which the matrix or the
+        particles absorb.
+
+        """
+        volume_fraction = np.array([0.2, 0.5])
+        thickness = sc.Quantity(20, "um")
+        sphere = sc.Sphere(index_particle, sc.Quantity(125, "nm"))
+        hs_model = sc.model.HardSpheres(sphere, volume_fraction,
+                                        index_matrix, self.index_medium)
+        dist = sc.SphereDistribution(sphere, 1.0, 0)
+        hs_mixture_model = sc.model.HardSphereMixture(dist, volume_fraction,
+                                                      index_matrix,
+                                                      self.index_medium)
+
+        refl_hs = sc.model.reflection(hs_model, self.wavelen,
+                                      thickness=thickness)
+        refl = sc.model.reflection(hs_mixture_model, self.wavelen,
+                                   thickness=thickness)
+
+        # reflection() integrates from a scattering angle of 1 degree, where
+        # q<d> is below 0.1 and the two Percus-Yevick calculations differ by
+        # roundoff of up to about 2e-10 (see test_single_species)
+        xr.testing.assert_allclose(refl, refl_hs, rtol=1e-9)
+
     @pytest.mark.parametrize("pdi", [0, 0.2])
     def test_identical_species(self, pdi):
         """Tests that splitting a species into two species with identical
