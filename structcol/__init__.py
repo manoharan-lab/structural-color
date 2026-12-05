@@ -324,9 +324,9 @@ def _choice(a, size, p, rng):
     relies on np.searchsorted(), which is limited to 1D arrays. This function
     uses the same method to sample as rng.choice(), which involves sampling
     from a uniform distribution and then inverting the CDF to convert to
-    samples from the PDF. However, this function does not rely on
-    np.searchsorted(), so that it can be extended to multidimensional
-    probability distributions.
+    samples from the PDF. To extend the method to multidimensional
+    probability distributions, it calls np.searchsorted() once for each
+    distinct distribution in p.
 
     """
     # handle scalar a as in rng.choice()
@@ -340,9 +340,24 @@ def _choice(a, size, p, rng):
     cdf = p.cumsum(axis=-1)
     # normalize
     cdf = cdf / cdf[..., [-1]]
-    # look up maximum index at which y fits into CDF (argmin returns the first
-    # index at which condition applies)
-    x = np.argmin(y[..., np.newaxis] > cdf, axis=-1)
+
+    # Invert the CDF with np.searchsorted(), as rng.choice() does. Because
+    # searchsorted() works only on 1D arrays, we loop over the distinct
+    # distributions in p (its leading axes), and for each one look up all the
+    # samples that share it (the axes of size 1 in p are broadcast against
+    # the samples). The loop is short when p varies only along a few axes,
+    # as it does in the Monte Carlo sampling, where p depends on wavelength
+    # but not on event or trajectory. Comparing every sample to every value of
+    # the CDF at once would require memory proportional to the number of
+    # samples times the number of values.
+    lead = (1,)*(y.ndim - (cdf.ndim - 1)) + cdf.shape[:-1]
+    cdf = cdf.reshape(lead + cdf.shape[-1:])
+    x = np.empty(y.shape, dtype=int)
+    for idx in np.ndindex(*lead):
+        samples = tuple(i if n > 1 else slice(None)
+                        for i, n in zip(idx, lead))
+        # use side="right" to be consistent with rng.choice()
+        x[samples] = np.searchsorted(cdf[idx], y[samples], side="right")
 
     result = a[..., x]
 
