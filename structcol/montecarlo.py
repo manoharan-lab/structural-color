@@ -1126,8 +1126,9 @@ class Simulation:
         n_sample = self.model.index_external(self.wavelen)
 
         m = sc.index.ratio(n_particle, n_sample)
-        # note that this does not include polydispersity so the fields model
-        # will not be as accurate for polydisperse samples
+        # model.sphere is the only sphere in the sample, since
+        # Simulation.__init__() does not allow fields to be tracked for
+        # mixtures
         x = sc.size_parameter(n_sample, self.model.sphere.radius_q)
 
         # calculate the mie amplitude scattering matrix for the scattering
