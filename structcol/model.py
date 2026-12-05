@@ -665,14 +665,10 @@ def reflection(model, wavelen,
     n_medium = model.index_medium(wavelen)
     if isinstance(model, HardSpheres):
         n_particle = model.sphere.n(wavelen)
+    elif isinstance(getattr(model, "particle", None), sc.Sphere):
+        n_particle = model.particle.n(wavelen)
     else:
-        if hasattr(model, "particle"):
-            if isinstance(model.particle, sc.Sphere):
-                n_particle = model.particle.n(wavelen)
-            if isinstance(model.particle, sc.SphereDistribution):
-                n_particle = model.particle.spheres[0].n(wavelen)
-        else:
-            n_particle = None
+        n_particle = None
     if thickness is not None:
         thickness = thickness.to_preferred().magnitude
 
