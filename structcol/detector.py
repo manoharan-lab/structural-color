@@ -510,20 +510,20 @@ def fresnel_pass_frac(indices, n_before, n_inside, n_after, boundary,
     # selected.  Below we restore nan where there are no trajectories selected
     theta_inside = theta_inside.where(theta_before.notnull())
 
-    # Find fraction passing through both interfaces.
+    # Find fraction passing through both interfaces.  fresnel_coeffs() returns
+    # (par, perp), which corresponds to (p, s)
     _, trans_1 = model.fresnel_coeffs(n_before, n_inside, theta_before)
-    trans_s1, trans_p1 = trans_1
-    _, trans_2 = model.fresnel_coeffs(n_inside, n_after, theta_inside)
-    trans_s2, trans_p2 = trans_2
-    fresnel_trans = (trans_s1 + trans_p1) * (trans_s2 + trans_p2) / 4.
+    trans_p1, trans_s1 = trans_1
+    refl_1, trans_2 = model.fresnel_coeffs(n_inside, n_after, theta_inside)
+    trans_p2, trans_s2 = trans_2
+    fresnel_trans = (trans_p1 + trans_s1) * (trans_p2 + trans_s2) / 4.
     fresnel_trans = fresnel_trans.fillna(0)
 
     # Find fraction reflected off both interfaces before transmission.
-    refl_1, _ = model.fresnel_coeffs(n_inside, n_after, theta_inside)
-    refl_s1, refl_p1 = refl_1
+    refl_p1, refl_s1 = refl_1
     refl_2, _ = model.fresnel_coeffs(n_inside, n_before, theta_inside)
-    refl_s2, refl_p2 = refl_2
-    fresnel_refl = (refl_s1 + refl_p1) * (refl_s2 + refl_p2) / 4.
+    refl_p2, refl_s2 = refl_2
+    fresnel_refl = (refl_p1 + refl_s1) * (refl_p2 + refl_s2) / 4.
     fresnel_refl = fresnel_refl.fillna(0)
 
     # Any number of higher order reflections off the two interfaces.
