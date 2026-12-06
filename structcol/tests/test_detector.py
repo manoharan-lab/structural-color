@@ -379,6 +379,102 @@ def test_calc_refl_trans():
     assert_almost_equal(refl, np.sum(expected_refl_array))
     assert_almost_equal(trans, np.sum(expected_trans_array))
 
+
+@pytest.mark.xfail(reason="fresnel_pass_frac() averages over polarization at "
+                   "each interface rather than over the products of the "
+                   "coefficients")
+def test_fresnel_pass_frac_slab():
+    """Tests that fresnel_pass_frac() correctly averages over polarization when
+    there are multiple interfaces.
+
+    Consider a homogeneous dielectric slab of index n in air (index 1),
+    illuminated by light in one of two orthogonal polarization states: parallel
+    to the plane of incidence or perpendicular to the plane of incidence. The
+    front face of the slab has a reflectance R in one of the two states, so
+    that the light reaching the rear face on the first pass is (1-R). A
+    fraction R of this light is reflected by the rear face (which is parallel
+    to the front face and joins the same two media, hence the same R), and so
+    the transmission through the rear face (after one pass through the slab) is
+    1-R-R(1-R) = (1-R)^2. Some of the light reflected by the rear face then
+    reflects again off the front face and returns to the rear face. The
+    transmission from this second pass is R^2(1-R)^2. The transmission from the
+    third pass is R^4(1-R)^2, and so the total transmission is
+
+      T_total = (1-R)^2 (1 + R^2 + R^4 + ...).
+
+    Summing the infinite series gives 1/(1-R^2), so that
+
+      T_total = (1-R)^2/(1-R^2) = (1-R)(1-R)/((1-R)(1+R)) = (1-R)/(1+R).
+
+    We therefore have transmission (1-R_p)/(1+R_p) in the p channel (parallel)
+    and (1-R_s)/(1+R_s) in the s channel (perpendicular), where R_p and R_s are
+    the squared modulus of the Fresnel amplitude coefficients (eqs. 20 and 21
+    of section 1.5.2, Born & Wolf 60th Anniversary Edition). The two states
+    don't mix because the plane of incidence is the same at both faces. Also,
+    the implicit assumption here is that the slab is much thicker than the
+    coherence length, so that it is appropriate to add intensities rather than
+    amplitudes.
+
+    If the incident light is unpolarized (having half of its intensity in each
+    channel), the total transmission is
+
+      T_total = ((1-R_p)/(1+R_p) + (1-R_s)/(1+R_s))/2.
+
+    From the Fresnel formulas applied at normal incidence (theta_i = 0),
+
+      R_p = R_s = ((n-1)/(n+1))^2  (eq. 37, section 1.5.2 of Born and Wolf)
+
+    and at Brewster's angle (theta_i = arctan(n) or theta_i + theta_t = pi/2),
+    one can show that
+
+      R_p = 0
+
+    at both faces and
+
+      R_s = ((n^2-1)/(n^2+1))^2,
+
+    so the fraction is 1/(1 + R_s). If, by mistake, the polarizations were
+    averaged at each face separately, the fraction at Brewster's angle would be
+    (1 - R_s/2)/(1 + R_s/2), which is about 1% smaller for glass. This test
+    makes sure this error hasn't occurred and that the transmission correctly
+    averages over polarization.
+
+    """
+    # glass in air
+    n = 1.5
+    theta = np.array([0, np.arctan(n)])
+    ntrajectories = theta.size
+
+    # for a film, fresnel_pass_frac() calculates the angle of incidence from
+    # init_dir, the z-component of the direction of each trajectory
+    init_dir = xr.DataArray(np.cos(theta), dims="trajectory")
+    # "indices" flags events of interest in each trajectory. We'll check all of
+    # them.
+    indices = xr.DataArray(np.ones(ntrajectories, dtype=int),
+                           dims="trajectory")
+    # construct trajectories having two events only. It doesn't matter that the
+    # direction vectors are all zeros; fresnel_pass_frac() uses the
+    # trajectories only for the shape of the normal vector and, as noted above,
+    # calculates the angle of incidence from init_dir
+    direction = xr.DataArray(np.zeros((3, 2, ntrajectories)),
+                             coords={"component": ["x", "y", "z"],
+                                     "event": [0, 1],
+                                     "trajectory": range(ntrajectories)})
+    trajectories = xr.Dataset({"direction": direction})
+
+    fresnel_pass, _ = det.fresnel_pass_frac(indices, 1.0, n, 1.0, "film",
+                                            trajectories, 1.0,
+                                            init_dir=init_dir)
+
+    R_normal = ((n - 1)/(n + 1))**2
+    R_s_brewster = ((n**2 - 1)/(n**2 + 1))**2
+    expected = [(1 - R_normal)/(1 + R_normal), 1/(1 + R_s_brewster)]
+
+    # fresnel_pass_frac() adds 1e-9 to the denominator of the geometric
+    # series to avoid division by zero, which sets the tolerance
+    assert_allclose(fresnel_pass.to_numpy(), expected, rtol=1e-8)
+
+
 def test_reflection_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
