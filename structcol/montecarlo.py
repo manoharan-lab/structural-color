@@ -674,7 +674,8 @@ class Simulation:
         sampled_angles : `xr.Dataset` (dims=..., event, trajectory)
             Sampled azimuthal and scattering angles, and their sines and
             cosines ("sintheta", "costheta", "sinphi", "cosphi", "theta",
-            "phi")
+            "phi"), and the index of each sampled theta on the grid of
+            scattering angles ("theta_index")
 
         Notes
         -----
@@ -840,6 +841,7 @@ class Simulation:
              "sinphi": xr.DataArray(np.sin(phi), coords=sintheta.coords),
              "cosphi": xr.DataArray(np.cos(phi), coords=sintheta.coords),
              "theta": xr.DataArray(theta, coords=sintheta.coords),
+             "theta_index": xr.DataArray(theta_ind, coords=sintheta.coords),
              "phi": xr.DataArray(phi, coords=sintheta.coords)})
 
         return sampled_angles
@@ -1197,16 +1199,22 @@ class Simulation:
         # will not be as accurate for polydisperse samples
         x = sc.size_parameter(n_sample, self.model.sphere.radius_q)
 
-        # calculate the mie amplitude scattering matrix for the scattering
-        # angle of every event (passing a flat array), then reshape
-        S = mie.amplitude_scattering_matrix(m.to_numpy(), x.to_numpy(),
-                                            theta.to_numpy().ravel())
+        # calculate the Mie amplitude scattering matrix on the grid of angles
+        # from which theta was sampled. S1 and S2 have shape (..., num_thetas),
+        # where ... are the leading dimensions (such as wavelength)
+        thetas = self.p.coords["theta"].to_numpy()
+        S1, S2 = mie.amplitude_scattering_matrix(
+            m.transpose(*self.leading_dims, ...).to_numpy(),
+            x.transpose(*self.leading_dims, ...).to_numpy(), thetas)
 
-        # for clarity of indexing (0->1) we add a zero element to the list
-        S = [0] + list(S)
-        # Reshape to (..., nevents, ntraj)
-        for i in (1,2):
-            S[i] = S[i][0].reshape(theta.shape)
+        # look up S1 and S2 at the sampled angle of every event. Afterward,
+        # they have shape (..., nevents-1, ntraj). For clarity of indexing
+        # (0->1) we add a zero element to the list
+        theta_ind = angles["theta_index"].to_numpy()[..., np.newaxis]
+        S = [0] + [np.take_along_axis(Si[..., np.newaxis, np.newaxis, :],
+                                      theta_ind, axis=-1)[..., 0]
+                   for Si in (S1, S2)]
+
         # S3 = S4 = 0 always for a sphere (spherical symmetry), so the
         # amplitude scattering matrix is diagonal in the parallel/
         # perpendicular basis

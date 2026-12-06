@@ -344,10 +344,7 @@ def test_scattering_angle_matches_sampled_theta():
 
 @pytest.mark.parametrize("wavelengths, index", [
     ([600.0], 0),
-    pytest.param([500.0, 600.0, 700.0], 2,
-                 marks=pytest.mark.xfail(
-                     reason="calc_local_fields() uses the amplitudes for the "
-                     "first wavelength at every wavelength"))])
+    pytest.param([500.0, 600.0, 700.0], 2)])
 def test_field_matches_amplitude_scattering_matrix(wavelengths, index):
     """
     The field must obey the textbook scattering rule when it is reconstructed
