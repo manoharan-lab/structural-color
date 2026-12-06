@@ -988,8 +988,7 @@ def sample_angles_step_poly(nevents_bulk, ntrajectories_bulk, p_sphere,
     Returns
     -------
     angles : `xr.Dataset`
-       Sampled scattering and azimuthal angles, along with sines and cosines
-        ("sintheta", "costheta", "sinphi", "cosphi", "theta", "phi")
+       Sampled scattering and azimuthal angles ("theta", "phi")
     step: `xr.DataArray`
         Sampled step sizes for all trajectories and scattering events
     '''
@@ -1043,23 +1042,18 @@ def sample_angles_step_poly(nevents_bulk, ntrajectories_bulk, p_sphere,
     theta = theta[:-1]
     phi = phi[:-1]
 
-    # calculate sines, cosines, and step
-    sintheta = xr.DataArray(np.sin(theta),
-                            coords = {"event": range(1, nevents_bulk),
-                                      "trajectory": range(ntrajectories_bulk)})
-
+    # calculate step
     step = (lscat_rad_samp * np.ones((nevents_bulk, ntrajectories_bulk)))
 
     step = xr.DataArray(step,
                         coords = {"event": range(nevents_bulk),
                                   "trajectory": range(ntrajectories_bulk)})
 
+    theta = xr.DataArray(theta,
+                         coords = {"event": range(1, nevents_bulk),
+                                   "trajectory": range(ntrajectories_bulk)})
     angles = xr.Dataset(
-        {"sintheta": sintheta,
-         "costheta": xr.DataArray(np.cos(theta), coords=sintheta.coords),
-         "sinphi": xr.DataArray(np.sin(phi), coords=sintheta.coords),
-         "cosphi": xr.DataArray(np.cos(phi), coords=sintheta.coords),
-         "theta": xr.DataArray(theta, coords=sintheta.coords),
-         "phi": xr.DataArray(phi, coords=sintheta.coords)})
+        {"theta": theta,
+         "phi": xr.DataArray(phi, coords=theta.coords)})
 
     return angles, step

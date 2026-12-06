@@ -510,14 +510,9 @@ class TestEventDistributionWavelength():
                      * theta_range[j].to('rad').magnitude)
 
             # broadcast to correct coordinates
-            sintheta = (xr.ones_like(angles["sinphi"])
-                        * xr.DataArray(np.sin(theta),
-                                       dims=["event", "trajectory"]))
-            costheta = (xr.ones_like(angles["sinphi"])
-                        * xr.DataArray(np.cos(theta),
-                                       dims=["event", "trajectory"]))
-            angles["sintheta"] = sintheta
-            angles["costheta"] = costheta
+            angles["theta"] = (xr.ones_like(angles["phi"])
+                               * xr.DataArray(theta,
+                                              dims=["event", "trajectory"]))
 
             # reset sim to initial conditions
             sim.reset()

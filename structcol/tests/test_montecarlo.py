@@ -258,21 +258,12 @@ class TestSimulation():
 
         # Make up some test theta and phi. Note that event 0 is assumed to be
         # propagation straight into the film, so we specify only event 1
-        sintheta = xr.DataArray([[0., 0., 0.]],
-                                coords = {"event": [1],
-                                          "trajectory": range(ntrajectories)})
-        costheta = xr.DataArray([[-1., -1., -1.]],
-                                coords=sintheta.coords)
-        sinphi = xr.DataArray([[0., 0., 0.]],
-                              coords=sintheta.coords)
-        cosphi = xr.DataArray([[0., 0., 0.]],
-                              coords=sintheta.coords)
+        theta = xr.DataArray([[np.pi, np.pi, np.pi]],
+                             coords = {"event": [1],
+                                       "trajectory": range(ntrajectories)})
+        phi = xr.DataArray([[0., 0., 0.]], coords=theta.coords)
 
-        angles = xr.Dataset({
-            "sintheta": sintheta,
-            "costheta": costheta,
-            "sinphi": sinphi,
-            "cosphi": cosphi})
+        angles = xr.Dataset({"theta": theta, "phi": phi})
 
         # Test the scatter function. Should also produce a deterministic result
         sim.scatter(angles)
@@ -283,9 +274,11 @@ class TestSimulation():
         kz = np.array([[1., 1., 1.], [-1., -1., -1.]])
         k = np.array([kx, ky, kz])
 
-        assert_equal(sim.traj["direction"].dropna("event")
-                     .squeeze(drop=True).to_numpy(),
-                     k)
+        # sin(pi) is 1.2e-16 rather than 0 in floating point, so kx differs
+        # from 0 by about that much
+        assert_allclose(sim.traj["direction"].dropna("event")
+                        .squeeze(drop=True).to_numpy(),
+                        k, atol=1e-15)
 
         # Test the move function.  Should also produce a deterministic result since
         # step sizes are given.

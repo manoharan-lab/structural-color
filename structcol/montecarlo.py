@@ -96,7 +96,7 @@ class Simulation:
     absorb(mu_abs, step_size)
         calculate absorption at each scattering event with given absorption
         coefficient and step size.
-    scatter(sintheta, costheta, sinphi, cosphi)
+    scatter(angles)
         calculate directions of propagation after each scattering event with
         given randomly sampled scattering and azimuthal angles.
     move(mu_scat, step_size)
@@ -672,10 +672,9 @@ class Simulation:
         Returns
         -------
         sampled_angles : `xr.Dataset` (dims=..., event, trajectory)
-            Sampled azimuthal and scattering angles, and their sines and
-            cosines ("sintheta", "costheta", "sinphi", "cosphi", "theta",
-            "phi"), and the index of each sampled theta on the grid of
-            scattering angles ("theta_index")
+            Sampled scattering and azimuthal angles ("theta", "phi"), and the
+            index of each sampled theta on the grid of scattering angles
+            ("theta_index")
 
         Notes
         -----
@@ -830,19 +829,16 @@ class Simulation:
 
         # Assign coords, setting event number correctly (note again that we did
         # not sample angles for event 0)
-        sintheta = xr.DataArray(np.sin(theta),
-                                dims = (self.leading_dims
-                                        + ("event", "trajectory")),
-                                coords = {"event": range(1, self.nevents),
-                                          "trajectory": range(ntraj)})
+        theta = xr.DataArray(theta,
+                             dims = (self.leading_dims
+                                     + ("event", "trajectory")),
+                             coords = {"event": range(1, self.nevents),
+                                       "trajectory": range(ntraj)})
+        theta = theta.assign_coords(self.leading_coords)
         sampled_angles = xr.Dataset(
-            {"sintheta": sintheta.assign_coords(self.leading_coords),
-             "costheta": xr.DataArray(np.cos(theta), coords=sintheta.coords),
-             "sinphi": xr.DataArray(np.sin(phi), coords=sintheta.coords),
-             "cosphi": xr.DataArray(np.cos(phi), coords=sintheta.coords),
-             "theta": xr.DataArray(theta, coords=sintheta.coords),
-             "theta_index": xr.DataArray(theta_ind, coords=sintheta.coords),
-             "phi": xr.DataArray(phi, coords=sintheta.coords)})
+            {"theta": theta,
+             "theta_index": xr.DataArray(theta_ind, coords=theta.coords),
+             "phi": xr.DataArray(phi, coords=theta.coords)})
 
         return sampled_angles
 
@@ -981,8 +977,8 @@ class Simulation:
         Parameters
         ----------
         angles : `xr.Dataset` (dims=..., event, trajectory)
-            Sines and cosines of scattering (theta) and azimuthal (phi) angles
-            sampled from the phase function. Theta and phi are angles that are
+            Scattering (theta) and azimuthal (phi) angles sampled from the
+            phase function ("theta", "phi"). Theta and phi are angles that are
             defined with respect to the previous corresponding direction of
             propagation. Thus, they are defined in a local spherical coordinate
             system. All have dimensions of (nevents, ntrajectories).
@@ -999,30 +995,20 @@ class Simulation:
             correct whenever phi is sampled uniformly.
 
         """
-        sintheta, costheta = angles["sintheta"], angles["costheta"]
+        theta = angles["theta"]
         if effective_azimuth is None:
-            sinphi, cosphi = angles["sinphi"], angles["cosphi"]
+            phi = angles["phi"]
         else:
-            sinphi, cosphi = (
-                np.sin(effective_azimuth),
-                np.cos(effective_azimuth))
+            phi = effective_azimuth
+        # shape of theta and phi is (..., nevents-1, ntraj)
+        theta = theta.transpose(..., "event", "trajectory").to_numpy()
+        phi = phi.transpose(..., "event", "trajectory").to_numpy()
         kn = self.traj["direction"]
 
         # Calculate the new propagation direction by rotation about the y-axis
         # by angle theta followed by rotation about the z-axis by angle phi
         # see pg 105 in A.B. Stephenson lab notebook 1 for derivation and
         # notes
-
-        # this is the product of the rotation matrices R_z(phi).R_y(theta)
-        # (or R_z(alpha).R_y(theta) if an azimuth was passed in), expressed in
-        # the local basis of the previous event.
-        # shape of kn is    (3, nevents+1, ntraj)
-        # shape of R is  (3, 3, nevents-1, ntraj)
-        R = xr.combine_nested([[costheta*cosphi, -sinphi, sintheta*cosphi],
-                               [costheta*sinphi, cosphi, sintheta*sinphi],
-                               [-sintheta, xr.zeros_like(sinphi), costheta]],
-                              concat_dim=["i", "component"])
-        R = R.transpose(..., "i", "component", "event", "trajectory")
 
         # M is the cumulative rotation from the lab basis into the local
         # (parallel, perpendicular, propagation) basis of each event, so that
@@ -1053,10 +1039,23 @@ class Simulation:
         # could vectorize this loop if numpy had a cumulative matrix product
         # ufunc.  But np.cumprod only does element by element.
         for n in np.arange(1, self.nevents):
+            # R_n is the product of the rotation matrices R_z(phi).R_y(theta)
+            # (or R_z(alpha).R_y(theta) if an azimuth was passed in) for event
+            # n, expressed in the local basis of the previous event. Its shape
+            # is (..., 3, 3, ntraj). We calculate the sines and cosines one
+            # event at a time so that the rotation matrices for all events are
+            # never stored at once. Note theta[..., n-1, :] is the angle for
+            # event n because theta has nevents-1 events and kn has nevents+1.
+            st, ct = np.sin(theta[..., n-1, :]), np.cos(theta[..., n-1, :])
+            sp, cp = np.sin(phi[..., n-1, :]), np.cos(phi[..., n-1, :])
+            R_n = np.stack([np.stack([ct*cp, -sp, st*cp], axis=-2),
+                            np.stack([ct*sp, cp, st*sp], axis=-2),
+                            np.stack([-st, np.zeros_like(sp), ct], axis=-2)],
+                           axis=-3)
+
             # Compose the rotation for the current event onto the accumulated
             # basis. We use numpy for performance. The overhead of xr.dot() is
-            # too costly in a loop. Note R.data[..., n-1, :] is the rotation
-            # for event n because R has nevents-1 events and kn has nevents+1.
+            # too costly in a loop.
             #
             # The einsum is the ordinary matrix product M.R_n, taken separately
             # for each trajectory: the free indices i and k label the rows and
@@ -1068,16 +1067,15 @@ class Simulation:
             # The explicit equivalent below is much slower but shows the
             # contraction directly, and can be swapped in to check the einsum:
             #
-            # R_n = R.isel(event=n-1)
             # M_new = np.zeros_like(M)
             # for i in range(3):
             #     for k in range(3):
             #         for j in range(3):
             #             M_new[..., i, k, :] += (
             #                 M[..., i, j, :]
-            #                 * R_n.isel(i=j, component=k).to_numpy())
+            #                 * R_n[..., j, k, :])
             # M = M_new
-            M = np.einsum("...ijl, ...jkl -> ...ikl", M, R.data[..., n-1, :])
+            M = np.einsum("...ijl, ...jkl -> ...ikl", M, R_n)
             kn.data[..., n, :] = M[..., :, 2, :]
             if fields:
                 basis[..., n, :] = M
