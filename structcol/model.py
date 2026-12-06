@@ -860,6 +860,13 @@ def fresnel_coeffs(n1, n2, incident_angle):
         function of polarization (parallel (p) or perpendicular (s)),
         wavelength, and incident angle
 
+    Notes
+    -----
+    Because this function is called many times in each Monte Carlo simulation,
+    we broadcast the inputs against each other once and do the arithmetic in
+    numpy, which avoids the overhead of creating a DataArray for every
+    operation.
+
     """
     theta = incident_angle
     if isinstance(incident_angle, sc.Quantity):
@@ -872,33 +879,50 @@ def fresnel_coeffs(n1, n2, incident_angle):
                          "less than or equal to 90 degrees with respect to "
                          "the normal.")
 
-    # see, e.g., http://www.ece.rutgers.edu/~orfanidi/ewa/ch07.pdf
-    # equations 7.4.2 for fresnel coefficients in terms of the incident
-    # angle only
-    # take the absolute value inside the square root because sometimes
-    # this value is very close to 0 and negative due to numerical precision
-    root = np.sqrt(np.abs(n2**2 - (n1 * np.sin(theta))**2))
-    costheta = np.cos(theta)
-    r_par = (np.abs((n1*root - n2**2 * costheta)/ \
-                    (n1*root + n2**2 * costheta)))**2
-    r_perp = (np.abs((n1*costheta - root) / \
-                     (n1*costheta + root)))**2
+    # Handle the case when indices are given as numbers (for example, the index
+    # of a glass coverslip in the sample chamber)
+    n1, n2 = (n if isinstance(n, xr.DataArray) else xr.DataArray(n)
+              for n in (n1, n2))
 
-    # construct DataArray
-    r = xr.concat([r_par, r_perp], dim=sc.Coord.POL)
-    r.coords[sc.Coord.POL] = ["par", "perp"]
+    # broadcast once and save metadata before converting to numpy (see Notes)
+    n1, n2, theta = xr.broadcast(n1, n2, theta)
+    dims = n1.dims
+    coords = {**theta.coords, **n2.coords, **n1.coords}
+    attrs = n1.attrs
 
-    # handle case of total internal reflection
-    ms = (n2/n1)
-    if np.any(ms.real < 1):
-        # theta < arcsin(n2/n1) is condition for no TIR. We keep the values
-        # where this condition holds, and replace with 1 for TIR angles
-        r = r.where(theta < np.arcsin(ms), 1)
+    # xarray suppresses warnings about invalid values, so we do the same here.
+    # These come from angles that are nan, which mark trajectories that have
+    # not exited.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n1, n2, theta = n1.data, n2.data, theta.data
+
+        # see, e.g., http://www.ece.rutgers.edu/~orfanidi/ewa/ch07.pdf
+        # equations 7.4.2 for fresnel coefficients in terms of the incident
+        # angle only
+        # take the absolute value inside the square root because sometimes
+        # this value is very close to 0 and negative due to numerical precision
+        root = np.sqrt(np.abs(n2**2 - (n1 * np.sin(theta))**2))
+        costheta = np.cos(theta)
+        r_par = (np.abs((n1*root - n2**2 * costheta)/ \
+                        (n1*root + n2**2 * costheta)))**2
+        r_perp = (np.abs((n1*costheta - root) / \
+                         (n1*costheta + root)))**2
+        r = np.stack([r_par, r_perp])
+
+        # handle case of total internal reflection
+        ms = (n2/n1)
+        if np.any(ms.real < 1):
+            # theta < arcsin(n2/n1) is condition for no TIR. We keep the values
+            # where this condition holds, and replace with 1 for TIR angles
+            r = np.where(theta < np.arcsin(ms), r, 1)
 
     # assemble both r and t=1-r into a DataArray
-    coeffs = xr.concat([r, 1-r], dim=sc.Coord.FRESNEL)
-    coeffs.coords[sc.Coord.FRESNEL] = ["r", "t"]
-
+    coeffs = xr.DataArray(np.stack([r, 1-r]),
+                          dims=(sc.Coord.FRESNEL, sc.Coord.POL) + dims,
+                          coords={**coords,
+                                  sc.Coord.FRESNEL: ["r", "t"],
+                                  sc.Coord.POL: ["par", "perp"]},
+                          attrs=attrs)
     return coeffs
 
 
