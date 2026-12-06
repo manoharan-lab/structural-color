@@ -392,90 +392,77 @@ class TestEventDistributionWavelength():
         seed = 1
         rng = np.random.RandomState([seed])
 
-        # initialize lists for quantities we want to look at later
-        reflectance_list = []
-        refl_events_list = []
-        tir_single_refl_events_list = []
+        # run monte carlo, vectorized over wavelength
+        sim = mc.Simulation(self.model, self.wavelengths, self.nevents,
+                            self.ntrajectories, self.boundary, rng=rng)
+        sim.run()
 
-        n_sample_eff = self.model.index_external(self.wavelengths)
+        ################### Calculate reflection and transmission
+        trajectories = sim.traj
+        refl_indices, trans_indices, stuck_indices, tir_indices,\
+            inc_refl_per_traj,_,_, refl_per_traj, trans_per_traj,\
+            trans_frac, refl_frac,\
+            refl_fresnel, trans_fresnel,\
+            reflectance, transmittance,\
+            _,_ = det.calc_refl_trans(sim, self.thickness,
+                                      return_extra = True)
 
-        # run monte carlo, reflectance, and event_distribution
-        for i in range(self.wavelengths.size):
-            n_sample = n_sample_eff.isel(wavelength=i, drop=True)
+        ################### Calculate event distributions ####################
+        refl_events, trans_events = \
+            ed.calc_refl_trans_event(refl_per_traj, inc_refl_per_traj,
+                                     trans_per_traj, refl_indices,
+                                     trans_indices, self.nevents)
 
-            sim = mc.Simulation(self.model, self.wavelengths[i], self.nevents,
-                                self.ntrajectories, self.boundary, rng=rng)
-            sim.run()
+        # total internal reflection
+        n_sample = self.model.index_external(self.wavelengths)
+        tir_all_events,\
+            tir_all_refl_events,\
+            tir_single_events,\
+            tir_single_refl_events,\
+            tir_indices_single_events = ed.calc_tir(tir_indices,
+                                                    refl_indices,
+                                                    trans_indices,
+                                                    inc_refl_per_traj,
+                                                    n_sample,
+                                                    self.n_medium,
+                                                    self.boundary,
+                                                    trajectories,
+                                                    self.thickness)
 
-            ################### Calculate reflection and transmission
-            trajectories = sim.traj
-            refl_indices, trans_indices, stuck_indices, tir_indices,\
-                inc_refl_per_traj,_,_, refl_per_traj, trans_per_traj,\
-                trans_frac, refl_frac,\
-                refl_fresnel, trans_fresnel,\
-                reflectance, transmittance,\
-                _,_ = det.calc_refl_trans(sim, self.thickness,
-                                          return_extra = True)
+        R_expected = [0.4110333845237717, 0.46544428246842307,
+                      0.3998190591996078, 0.35835844764072006,
+                      0.399333027566104, 0.2712184131909029,
+                      0.2367778855107216, 0.2093220358855978,
+                      0.19404978822173344, 0.2320293379388683,
+                      0.2169657049921283, 0.23124231803630402,
+                      0.2874473142391496, 0.24396002947239265,
+                      0.1777988460326413, 0.13881954506899433,
+                      0.12972271575086486, 0.1176016346918268,
+                      0.07788983404395172, 0.1175591995028192,
+                      0.09751774349762271]
 
-            reflectance_list.append(reflectance)
+        # Because we specify a seed for the rng, the stored values should be
+        # reproduced exactly on the same platform. The tolerance allows for
+        # roundoff on other platforms.
+        assert_allclose(reflectance.to_numpy().squeeze(), R_expected,
+                        rtol=1e-12)
 
-            ################### Calculate event distributions ####################
+        tir_sum_expected = [0.015590895844885586, 0.011725453445981254,
+                            0.019305587192211697, 0.012037476549358894,
+                            0.031893456991360335, 0.018933671011469443,
+                            0.030468569016755296, 0.03727339814401589,
+                            0.05321670279818504, 0.05000668024113005,
+                            0.042102975711814705, 0.022363358214831267,
+                            0.030123123477913055, 0.02520799680489234,
+                            0.009581863902602721, 0.022798415722743513,
+                            0.018344690926118522, 0.01632383879452364,
+                            0.006518730239745983, 0.030975875198601448,
+                            0.012331881571368048]
 
-            refl_events, trans_events = \
-                ed.calc_refl_trans_event(refl_per_traj, inc_refl_per_traj,
-                                         trans_per_traj, refl_indices,
-                                         trans_indices, self.nevents)
-            refl_events_list.append(refl_events)
-
-            # total internal reflection
-            tir_all_events,\
-                tir_all_refl_events,\
-                tir_single_events,\
-                tir_single_refl_events,\
-                tir_indices_single_events = ed.calc_tir(tir_indices,
-                                                        refl_indices,
-                                                        trans_indices,
-                                                        inc_refl_per_traj,
-                                                        n_sample,
-                                                        self.n_medium[i],
-                                                        self.boundary,
-                                                        trajectories,
-                                                        self.thickness)
-
-            tir_single_refl_events_list.append(tir_single_refl_events)
-
-        reflectance = xr.concat(reflectance_list, "wavelength", join="outer")
-        tir_single_refl_events = xr.concat(tir_single_refl_events_list,
-                                           "wavelength", join="outer")
-
-        R_expected = [0.4800108289047983, 0.44061464917784765,
-                      0.449279774770143, 0.41437766300990714,
-                      0.3540302793232858, 0.3153235683195485,
-                      0.2590278467498911, 0.2581764210609552,
-                      0.18367850580449727, 0.23049973265276072,
-                      0.23393391616068301, 0.25160585842695815,
-                      0.2503893643860314, 0.23088345536966806,
-                      0.16145023099440964, 0.1474517216977841,
-                      0.12775487580708889, 0.11105345520168308,
-                      0.08617807908835885, 0.10009262371794242,
-                      0.0754032254308086]
-
-        assert_allclose(reflectance.to_numpy().squeeze(), R_expected)
-
-        tir_sum_expected = [0.009688480402143155, 0.0, 0.006085050480168703,
-                            0.034490651305615225, 0.03461264221605593,
-                            0.02253318043898303, 0.04448591934519753,
-                            0.06114480519468929, 0.04301332122565266,
-                            0.05033309453056788, 0.04850909194376848,
-                            0.019211520810049003, 0.01272522021591676,
-                            0.02241034372789704, 0.009518683586385768,
-                            0.018020819561452742, 0.012025359569274495,
-                            0.0025033301640075807, 0.0064938592495845365,
-                            0.008881737046124008, 0.006247985920225971]
-
-        assert_almost_equal((tir_single_refl_events.sum("event"))
-                            .to_numpy().squeeze(),
-                            tir_sum_expected)
+        # same tolerance as for the reflectance
+        assert_allclose((tir_single_refl_events.sum("event"))
+                        .to_numpy().squeeze(),
+                        tir_sum_expected, rtol=1e-12)
 
     def test_event_distribution_angle_mc(self):
         """As in test_event_distribution_wavelength_mc(), but tests
