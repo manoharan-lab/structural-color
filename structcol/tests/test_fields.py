@@ -691,32 +691,33 @@ def test_fields_intensity_matches_no_fields():
     nevents = 100
     nseeds = 5
 
-    def reflectance(wavelength, fields, seed):
-        sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+    def reflectance(fields, seed):
+        """Reflectance at each wavelength, from a simulation vectorized over
+        wavelength"""
+        sim = mc.Simulation(model, wavelengths, nevents, ntrajectories, 'film',
                             fields=fields, coherent=False,
                             rng=np.random.default_rng(seed))
         sim.run()
         result = det.calc_refl_trans(sim, thickness, return_extra=True)
-        return result[13].squeeze().item()
+        return result[13].squeeze("volume_fraction").to_numpy()
+
+    # shape (nseeds, number of wavelengths)
+    with_fields = np.array([reflectance(True, seed) for seed in range(nseeds)])
+    without = np.array([reflectance(False, seed) for seed in range(nseeds)])
+
+    difference = with_fields.mean(axis=0) - without.mean(axis=0)
+    error = np.sqrt(with_fields.std(axis=0, ddof=1)**2
+                    + without.std(axis=0, ddof=1)**2)/np.sqrt(nseeds)
 
     for i in range(wavelengths.size):
-        with_fields = np.array([reflectance(wavelengths[i], True, seed)
-                                for seed in range(nseeds)])
-        without = np.array([reflectance(wavelengths[i], False, seed)
-                            for seed in range(nseeds)])
-
-        difference = with_fields.mean() - without.mean()
-        error = np.sqrt(with_fields.std(ddof=1)**2
-                        + without.std(ddof=1)**2)/np.sqrt(nseeds)
-
         # 4 sigma, so that the test is not flaky if the seeds are ever changed,
         # while still catching the ~0.6 rad per-event geometry error that a
         # wrongly composed rotation introduces
-        assert np.abs(difference) < 4*error, (
+        assert np.abs(difference[i]) < 4*error[i], (
             f"at {wavelengths[i]}: reflectance with fields "
-            f"{with_fields.mean():.5f} vs without {without.mean():.5f}, "
-            f"difference {difference:+.5f} +- {error:.5f} "
-            f"({difference/error:+.1f} sigma)")
+            f"{with_fields[:, i].mean():.5f} vs without "
+            f"{without[:, i].mean():.5f}, difference {difference[i]:+.5f} "
+            f"+- {error[i]:.5f} ({difference[i]/error[i]:+.1f} sigma)")
 
 
 # ---------------------------------------------------------------------------
