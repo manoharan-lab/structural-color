@@ -426,8 +426,11 @@ def get_angles(indices, boundary, trajectories, thickness,
         # magnitude).
         angles = np.arccos(np.abs(cosz))
 
-        # Calculate the normal vector.
-        normal = xr.zeros_like(trajectories["direction"])
+        # Calculate the normal vector, which points along +z or -z.  Need
+        # .copy() because .expand_dims() returns a read-only (broadcast) view
+        normal = (xr.zeros_like(cosz)
+                  .expand_dims(component=["x", "y", "z"])
+                  .transpose(..., "component", "trajectory").copy())
         normal.loc[dict(component="z")] = np.sign(cosz)
 
     if "event" in normal.coords:
