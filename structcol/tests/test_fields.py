@@ -342,7 +342,13 @@ def test_scattering_angle_matches_sampled_theta():
                             err_msg=f"fields={fields}, event {n}")
 
 
-def test_field_matches_amplitude_scattering_matrix():
+@pytest.mark.parametrize("wavelengths, index", [
+    ([600.0], 0),
+    pytest.param([500.0, 600.0, 700.0], 2,
+                 marks=pytest.mark.xfail(
+                     reason="calc_local_fields() uses the amplitudes for the "
+                     "first wavelength at every wavelength"))])
+def test_field_matches_amplitude_scattering_matrix(wavelengths, index):
     """
     The field must obey the textbook scattering rule when it is reconstructed
     from the trajectory directions alone.
@@ -363,20 +369,26 @@ def test_field_matches_amplitude_scattering_matrix():
     The comparison is made through the overlap
     |<E_pred|E_model>| / (|E_pred| |E_model|), which is insensitive to the
     overall complex phase and normalization that the model applies.
+
+    When the simulation is vectorized over wavelength, the rule must hold at
+    each wavelength, with S1 and S2 evaluated at that wavelength. We check the
+    last of several wavelengths.
     """
-    wavelength = sc.Quantity('600.0 nm')
+    wavelengths = sc.Quantity(wavelengths, 'nm')
     ntrajectories = 300
     nevents = 7
     model = _polystyrene_model()
 
-    sim = mc.Simulation(model, wavelength, nevents, ntrajectories, 'film',
+    sim = mc.Simulation(model, wavelengths, nevents, ntrajectories, 'film',
                         fields=True, coherent=False,
                         rng=np.random.default_rng(11))
     sim.run()
 
-    k = (sim.traj["direction"].squeeze()
+    wavelength = wavelengths[index]
+    traj = sim.traj.isel({sc.Coord.WAVELEN: index})
+    k = (traj["direction"].squeeze()
          .transpose("component", "event", "trajectory").to_numpy())
-    fields = (sim.traj["fields"].squeeze()
+    fields = (traj["fields"].squeeze()
               .transpose("component", "event", "trajectory").to_numpy())
 
     m = sc.index.ratio(model.sphere.n(wavelength),
