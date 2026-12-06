@@ -547,7 +547,9 @@ def test_field_reflectance_mc():
 def test_field_co_cross_mc():
     """
     Tests whether the co- and cross-polarized reflectances for the fields model
-    match the results in the fields_montecarlo_tutorial.ipynb notebook.
+    match stored values. The setup follows fields_montecarlo_tutorial.ipynb,
+    but the simulation here is vectorized over wavelength, so the values differ
+    from those in the notebook.
     """
 
     seed = 1
@@ -577,31 +579,20 @@ def test_field_co_cross_mc():
     model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
                                  index_medium)
 
-    refl_intensity = []
-    refl = []
+    # Initialize and run simulation, vectorized over wavelength
+    sim = mc.Simulation(model, wavelengths, nevents, ntrajectories,
+                        boundary, fields=True, coherent=False, rng=rng)
+    sim.run()
 
-    for i in range(wavelengths.size):
-        # Initialize and run simulation
-        sim = mc.Simulation(model, wavelengths[i], nevents, ntrajectories,
-                            boundary, fields=True, coherent=False, rng=rng)
-        sim.run()
+    refl_trans_result = det.calc_refl_trans(sim, thickness,
+                                            return_extra=True)
+    refl_intensity = refl_trans_result[13]
+    refl_indices = refl_trans_result[0]
+    refl_per_traj = refl_trans_result[5]
 
-        trajectories = sim.traj
-        refl_trans_result = det.calc_refl_trans(sim, thickness,
-                                                return_extra=True)
-
-        # we convert to numpy because detector_polarization_phase is not yet
-        # converted to use xarray
-        refl_intensity.append(refl_trans_result[13])
-        refl_indices = refl_trans_result[0]
-        refl_per_traj = refl_trans_result[5]
-
-        # calculate reflectance contribution from each polarization component
-        refl.append(detp.calc_refl_co_cross_fields(sim, refl_indices,
-                                                   refl_per_traj, det_theta))
-
-    refl_intensity = xr.concat(refl_intensity, dim=sc.Coord.WAVELEN)
-    refl = xr.concat(refl, dim=sc.Coord.WAVELEN)
+    # calculate reflectance contribution from each polarization component
+    refl = detp.calc_refl_co_cross_fields(sim, refl_indices,
+                                          refl_per_traj, det_theta)
 
     # R_field_expected and R_co_expected moved when calc_refl_fields() started
     # folding the mirror parity of the film's periodic extension out of the
@@ -613,40 +604,43 @@ def test_field_co_cross_mc():
     #
     # All values changed later, when the sampler was fixed to sample from the
     # correct joint distribution of theta and phi.
-    R_expected = [0.6785513375193579, 0.6739120830241198,
-                  0.6722992500009688, 0.6421745732334783,
-                  0.6118142597590344, 0.5496023315678744,
-                  0.5527863696888679, 0.5896334095689797,
-                  0.575994731428774, 0.5967774817251271,
-                  0.6118741319111703, 0.5612591510500693,
-                  0.492627520637501, 0.46799738754926923,
-                  0.4137067029598261, 0.39620509829921546,
-                  0.3615166582925353]
-    R_field_expected = [0.1428582619807687, 1.4048322555420785,
-                        1.343636121582308, 0.32733522372115975,
-                        0.44659037295624926, 0.10193469431736868,
-                        1.7553319675266552, 1.1217707236042074,
-                        0.38851837722871496, 0.6707135539815904,
-                        0.3945047791097501, 0.3883082227379359,
-                        0.3468661909742992, 0.3598095918069309,
-                        1.3494602849801023, 0.4248630183056772,
-                        0.0472526300117384]
-    R_co_expected = [0.06788916276236187, 0.6452650770590118, 1.0,
-                     0.010847225892197743, 0.24012882455609577,
-                     0.003840035477328962, 0.6713802855766936,
-                     0.516812108359145, 0.1956748151551836,
-                     0.25359055588716584, 0.20167069718575684,
-                     0.29787406563320784, 0.0191697354734123,
-                     0.1637266888151524, 0.8032258360935268,
-                     0.3576121989682546, 0.018061976240994433]
-    R_cross_expected = [0.06684803686866675, 0.9710981828588736,
-                        0.49957793756719243, 0.1070615275959099,
-                        0.1834782117207058, 0.12640616060134172, 1.0,
-                        0.6882426410658823, 0.03181309576512425,
-                        0.5680944826134784, 0.17002326772390652,
-                        0.12377725736048202, 0.2651805557176739,
-                        0.22758831694525894, 0.7180334176542836,
-                        0.03187715788090988, 0.04034092940480406]
+    #
+    # All values changed again when the simulation was vectorized over
+    # wavelength, which changes the random number stream.
+    R_expected = [0.6856494963777029, 0.6848503513949515,
+                  0.6884491269919022, 0.6399406415745841,
+                  0.6041199552585194, 0.558061381973522,
+                  0.5626034173159572, 0.5570321395761596,
+                  0.5983532559057104, 0.6209633571436334,
+                  0.5998933374354747, 0.5687440938345885,
+                  0.504902841828153, 0.4955834038772204,
+                  0.44702054608967046, 0.36497031976627814,
+                  0.32686524671513867]
+    R_field_expected = [0.7748194655622028, 1.6891743746869623,
+                        0.2391448760845946, 0.3930485072481624,
+                        0.46024201824316496, 0.7908131539053926,
+                        1.107888585148295, 1.1979937822778755,
+                        0.546697311587283, 0.7689601418473516,
+                        0.7010188615283945, 1.5253575701045383,
+                        0.6465306847055379, 0.057619409150780655,
+                        0.49117769263971883, 0.7581964968439524,
+                        0.33767173920703913]
+    R_co_expected = [0.4933886811405, 0.409272340260598,
+                     0.061065818606649114, 0.03716502618826031,
+                     0.1762464508068485, 0.38833015680462474,
+                     0.20155888234188, 0.7412229867654675,
+                     0.18712808394586805, 0.25383164898593896,
+                     0.4338168777639326, 1.0, 0.1396913652805457,
+                     0.037762206427914495, 0.26268929987101536,
+                     0.37888296853505665, 0.18610855212569022]
+    R_cross_expected = [0.0031363879940139627, 1.0, 0.1272518880486624,
+                        0.2710600545689517, 0.19013322263680793,
+                        0.08882995965128006, 0.827841489600679,
+                        0.12217880944509679, 0.12954931417037918,
+                        0.08583961795521082, 0.00169811896007203,
+                        0.022790737789119362, 0.46257300503646565,
+                        0.0017243504092260163, 0.08733059123234745,
+                        0.13645447977618794, 0.06652300999666365]
 
     # drop volume fraction coordinate before comparing
     refl = refl.squeeze(drop=True)
