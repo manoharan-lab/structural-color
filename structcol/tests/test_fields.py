@@ -543,7 +543,7 @@ def test_field_reflectance_mc():
     assert_allclose(refl_fields, refl_fields_expected)
     assert_allclose(reflectance, refl_intensity_expected)
 
-@pytest.mark.slow
+
 def test_field_co_cross_mc():
     """
     Tests whether the co- and cross-polarized reflectances for the fields model
@@ -659,7 +659,6 @@ def test_field_co_cross_mc():
                     rtol=3e-2)
 
 
-@pytest.mark.slow
 def test_fields_intensity_matches_no_fields():
     """
     Reflectance from trajectories propagated *with* fields must agree with

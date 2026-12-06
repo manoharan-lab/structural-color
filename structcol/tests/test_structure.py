@@ -409,14 +409,12 @@ class TestPercusYevickMixture():
             sc.structure.PercusYevickMixture(0.4, d, [0.5, 0.6])
 
 
-@pytest.mark.slow
 def test_structure_factor_data_reflectances():
     """
-    Tests that the reflectance (calculated from single-scattering model and
+    Tests that the reflectances (calculated from single-scattering model and
     Monte Carlo model) match expected values for a structure factor that comes
     from "data" (in this case, data generated from the PY function). The
-    parameters, setup, and expected values come from the
-    structure_factor_data_tutorial notebook.
+    setup follows that in the structure_factor_data_tutorial notebook.
 
     """
 
@@ -481,28 +479,21 @@ def test_structure_factor_data_reflectances():
     structure_factor = sc.structure.PercusYevick(volume_fraction)
     s_data = structure_factor(ql_data)
 
-    reflectance = xr.DataArray(np.zeros((wavelengths.size, 1)),
-                               coords={"wavelength":
-                                       wavelengths.to_preferred().magnitude,
-                                       "volume_fraction": [volume_fraction]})
-    for i in range(wavelengths.size):
+    sim = mc.Simulation(model, wavelengths, nevents, ntrajectories,
+                        boundary, rng=rng)
+    sim.run()
 
-        sim = mc.Simulation(model, wavelengths[i], nevents, ntrajectories,
-                            boundary, rng=rng)
-        sim.run()
+    reflectance, _ = det.calc_refl_trans(sim, thickness)
 
-        reflectance_i, _ = det.calc_refl_trans(sim, thickness)
-        reflectance[i] = reflectance_i.squeeze(drop=True)
-
-    reflectance_expected = [0.7990764415171167, 0.798232449498304,
-                            0.7448337289557644, 0.7845984953671274,
-                            0.7648794482547352, 0.7697354119607052,
-                            0.7264003775765137, 0.7111825296973595,
-                            0.764524597667098, 0.7268486482897827,
-                            0.710612919128875, 0.6805917511005012,
-                            0.6788456949779975, 0.6737847810763264,
-                            0.7245807269172537, 0.7197844777627377,
-                            0.6788992818726407, 0.6793757453618912,
-                            0.6569174696607457, 0.6541464506088603]
+    reflectance_expected = [0.8073657290986485, 0.7762758430547304,
+                            0.737967543814716, 0.7730034803252366,
+                            0.732284521036437, 0.781650850795812,
+                            0.7290430672175836, 0.7591801251602517,
+                            0.7308551766392404, 0.6904500587795143,
+                            0.7188178302084547, 0.7014850393050869,
+                            0.7096378228710722, 0.6798686540036456,
+                            0.6959153526570294, 0.6922659126944022,
+                            0.6724890081734698, 0.6898887880436089,
+                            0.6313989298926233, 0.6272356943215421]
 
     assert_almost_equal(reflectance.to_numpy().squeeze(), reflectance_expected)
