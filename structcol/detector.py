@@ -329,12 +329,13 @@ def get_angles(indices, boundary, trajectories, thickness,
 
     """
     if boundary == 'sphere':
-        pos = trajectories.position.copy(deep=True)
+        pos = trajectories["position"]
         radius = thickness / 2
 
-        # Subtract radius from z to center the sphere at 0,0,0. This makes the
-        # following calculations much easier.
-        pos.loc[dict(component="z")] = pos.loc[dict(component="z")] - radius
+        # We subtract this vector from the selected positions to center the
+        # sphere at 0,0,0. This makes the following calculations much easier.
+        center = xr.DataArray([0, 0, radius],
+                              coords={"component": ["x", "y", "z"]})
 
         # If incident light..
         if init_dir is not None:
@@ -342,28 +343,26 @@ def get_angles(indices, boundary, trajectories, thickness,
 
             # when init_dir is True, indices specified will be all 1.  To get
             # the initial direction and position we actually need event 0 for
-            # both.  We use .roll() to align event 0 with event index 1
-            k = trajectories["direction"].roll(event=1).copy(deep=True)
-
-            # Select initialized trajectory positions.
-            k1 = select_events(k, indices)
+            # both.
+            k1 = (trajectories["direction"].sel(event=0, drop=True)
+                  .where(indices > 0))
 
             # Initial positions are on the sphere boundary.
             # Multiply by minus sign to flip normal vector so the dot
             # product with k1 has the right sign.
-            # (as before, we use .roll to align event=0 with index 1)
-            intersect = -select_events(pos.roll(event=1), indices)
+            intersect = -((pos.sel(event=0, drop=True) - center)
+                          .where(indices > 0))
         else:
             # Get positions outside of sphere boundary from after exit
             # (or entrance if this is for first event).
-            pos1 = select_events(pos, indices)
+            pos1 = select_events(pos, indices) - center
 
             # Get positions inside sphere boundary from before exit
             indices_prev = indices - 1
             ## keep negative indices from causing IndexError
             indices_prev_pos = indices_prev.where(indices_prev >= 0).fillna(0)
             pos0 = (pos.sel(event=indices_prev_pos).where(indices_prev>=0)
-                    .drop_vars("event"))
+                    .drop_vars("event")) - center
 
             # Make sure there are no infinite values in the coordinates.
             # This prevents an error for the extreme case
@@ -412,15 +411,15 @@ def get_angles(indices, boundary, trajectories, thickness,
             ax.plot_wireframe(x, y, z, color=[0.8, 0.8, 0.8])
 
     if boundary == 'film':
-        kz = (trajectories["direction"].sel(component="z", drop=True)
-              .roll(event=1))
-
         # If incident light, use init dir instead of kz to get direction.
         # before entering sample.
         if init_dir is not None:
             cosz = init_dir
         else:
-            # Select scattering events resulted in exit.
+            # Select scattering events resulted in exit. (.roll selects the
+            # previous direction, which got us to the current position)
+            kz = (trajectories["direction"].sel(component="z", drop=True)
+                  .roll(event=1))
             cosz = select_events(kz, indices)
 
         # Calculate angle to normal from cos_z component (only want
