@@ -510,25 +510,25 @@ def fresnel_pass_frac(indices, n_before, n_inside, n_after, boundary,
     # selected.  Below we restore nan where there are no trajectories selected
     theta_inside = theta_inside.where(theta_before.notnull())
 
-    # Find fraction passing through both interfaces.  fresnel_coeffs() returns
-    # (par, perp), which corresponds to (p, s)
+    # Fresnel coefficients for the two interfaces. Each has a polarization
+    # dimension (parallel, perpendicular).
     _, trans_1 = model.fresnel_coeffs(n_before, n_inside, theta_before)
-    trans_p1, trans_s1 = trans_1
     refl_1, trans_2 = model.fresnel_coeffs(n_inside, n_after, theta_inside)
-    trans_p2, trans_s2 = trans_2
-    fresnel_trans = (trans_p1 + trans_s1) * (trans_p2 + trans_s2) / 4.
-    fresnel_trans = fresnel_trans.fillna(0)
-
-    # Find fraction reflected off both interfaces before transmission.
-    refl_p1, refl_s1 = refl_1
     refl_2, _ = model.fresnel_coeffs(n_inside, n_before, theta_inside)
-    refl_p2, refl_s2 = refl_2
-    fresnel_refl = (refl_p1 + refl_s1) * (refl_p2 + refl_s2) / 4.
-    fresnel_refl = fresnel_refl.fillna(0)
+
+    # Find fraction passing through both interfaces, and fraction reflected off
+    # both interfaces before transmission, for each polarization. We use
+    # .fillna(0) to set the transmission and reflection to zero for
+    # trajectories that have not exited.
+    fresnel_trans = (trans_1 * trans_2).fillna(0)
+    fresnel_refl = (refl_1 * refl_2).fillna(0)
 
     # Any number of higher order reflections off the two interfaces.
-    # Use converging geometric series 1 + a + a ** 2 + a ** 3... = 1 / (1 - a)
+    # Use converging geometric series 1 + a + a ** 2 + a ** 3... = 1 / (1 - a).
+    # The light is unpolarized, so we sum the series for each polarization
+    # separately and then average over the polarizations.
     fresnel_pass = fresnel_trans / (1 - fresnel_refl + EPS)
+    fresnel_pass = fresnel_pass.mean(sc.Coord.POL)
 
     return fresnel_pass, normal
 

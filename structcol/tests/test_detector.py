@@ -380,9 +380,6 @@ def test_calc_refl_trans():
     assert_almost_equal(trans, np.sum(expected_trans_array))
 
 
-@pytest.mark.xfail(reason="fresnel_pass_frac() averages over polarization at "
-                   "each interface rather than over the products of the "
-                   "coefficients")
 def test_fresnel_pass_frac_slab():
     """Tests that fresnel_pass_frac() correctly averages over polarization when
     there are multiple interfaces.
