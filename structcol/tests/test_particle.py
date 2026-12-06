@@ -668,3 +668,39 @@ class TestSphereDistribution():
         rho = dist.number_density(phi)
         # differences come only from roundoff
         assert_allclose(rho.to("um^(-3)").magnitude, expected, rtol=1e-12)
+
+    def test_spheredistribution_from_volume_fractions(self):
+        """Tests that number fractions are calculated correctly from volume
+        fractions. The number fraction of each species is proportional to
+        v_s/<d_s^3>, where v_s is its volume fraction.
+
+        As in test_spheredistribution_number_density(), one species has
+        polydispersity p = 1, for which <d^3> = 6 <d>^3, and the other is
+        monodisperse, for which <d^3> = <d>^3.
+
+        """
+        small = sc.Sphere(sc.index.polystyrene, sc.Quantity("50 nm"))
+        large = sc.Sphere(sc.index.polystyrene, sc.Quantity("150 nm"))
+        volume_fractions = np.array([0.5, 0.5])
+        dist = sc.SphereDistribution.from_volume_fractions(
+            [small, large], volume_fractions, [1.0, 0.0])
+
+        mean_d = np.array([0.1, 0.3])  # um
+        expected = volume_fractions / (mean_d**3 * np.array([6, 1]))
+        expected = expected / np.sum(expected)
+
+        # differences come only from roundoff
+        assert_allclose(dist.concentrations, expected, rtol=1e-12)
+        # the volume fractions of the resulting distribution should be the
+        # ones we specified
+        assert_allclose(dist.volume_fraction().to_numpy(), volume_fractions,
+                        rtol=1e-12)
+
+    @pytest.mark.parametrize("volume_fractions", [[0.5, 0.6], [1.2, -0.2]])
+    def test_spheredistribution_from_volume_fractions_invalid(
+            self, volume_fractions):
+        small = sc.Sphere(sc.index.polystyrene, sc.Quantity("50 nm"))
+        large = sc.Sphere(sc.index.polystyrene, sc.Quantity("150 nm"))
+        with pytest.raises(ValueError):
+            sc.SphereDistribution.from_volume_fractions(
+                [small, large], volume_fractions, [0, 0])

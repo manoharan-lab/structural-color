@@ -410,6 +410,55 @@ class SphereDistribution:
         self.mean_cubed_diameter = (self.diameters_q**3
                                     * (1 + p**2) * (1 + 2*p**2))
 
+    @classmethod
+    def from_volume_fractions(cls, spheres, volume_fractions,
+                              polydispersities):
+        """Creates a SphereDistribution from the volume fraction of each
+        species, rather than the number fraction.
+
+        Parameters
+        ----------
+        spheres : array-like of sc.Sphere objects
+            Species of spherical particles, as in `SphereDistribution`
+        volume_fractions : array-like (structcol.Quantity [dimensionless])
+            Fraction of the total volume of the spheres that is occupied by
+            each species. Must sum to 1 and have one element for each sphere.
+        polydispersities : array-like (structcol.Quantity [dimensionless])
+            Polydispersity index of each species, as in `SphereDistribution`
+
+        Returns
+        -------
+        SphereDistribution
+
+        Notes
+        -----
+        The volume of species s is proportional to c_s <d_s^3>, where c_s is
+        its number fraction and <d_s^3> the mean cubed diameter of its size
+        distribution. The number fractions are therefore proportional to
+        v_s/<d_s^3>, where v_s is the volume fraction. When the species differ
+        greatly in size, a small volume fraction of the small species
+        corresponds to a large number fraction.
+
+        """
+        if isinstance(volume_fractions, sc.Quantity):
+            volume_fractions = volume_fractions.to('').magnitude
+        volume_fractions = np.atleast_1d(volume_fractions).astype(float)
+        if np.any(volume_fractions < 0):
+            raise ValueError("Volume fractions must be nonnegative")
+        if not np.isclose(np.sum(volume_fractions), 1.0):
+            raise ValueError("Volume fractions must sum to 1")
+
+        # set up a dummy SphereDistribution object to calculate the mean cubed
+        # diameters. Because the mean cubed diameters do not depend on the
+        # number fractions, we can use equal number fractions for simplicity.
+        num_species = len(np.atleast_1d(spheres))
+        uniform = cls(spheres, np.full(num_species, 1/num_species),
+                      polydispersities)
+        concentrations = volume_fractions / uniform.mean_cubed_diameter
+        concentrations = (concentrations / np.sum(concentrations)).to('')
+
+        return cls(spheres, concentrations, polydispersities)
+
     @property
     def outer_radii(self):
         """Returns outer radii as a DataArray with coordinate
