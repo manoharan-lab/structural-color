@@ -537,7 +537,11 @@ def test_field_reflectance_mc():
     #
     # Values changed again when the sampler was fixed to sample from the
     # correct joint distribution of theta and phi.
-    refl_fields_expected = 0.3845738406762705
+    #
+    # refl_fields_expected changed again when pymie began to evaluate the
+    # incident power factor in integrate_intensity() without cancellation,
+    # which changes mu_scat by about 1e-9.
+    refl_fields_expected = 0.3845739233696142
     refl_intensity_expected = 0.43207322741363274
 
     assert_allclose(refl_fields, refl_fields_expected)
@@ -607,6 +611,11 @@ def test_field_co_cross_mc():
     #
     # All values changed again when the simulation was vectorized over
     # wavelength, which changes the random number stream.
+    #
+    # R_field_expected changed again when pymie began to evaluate the incident
+    # power factor in integrate_intensity() without cancellation, which
+    # changes mu_scat by about 1e-9. The coherent sum over trajectories
+    # amplifies this to changes of up to 1.4e-3.
     R_expected = [0.6856494963777029, 0.6848503513949515,
                   0.6884491269919022, 0.6399406415745841,
                   0.6041199552585194, 0.558061381973522,
@@ -616,15 +625,15 @@ def test_field_co_cross_mc():
                   0.504902841828153, 0.4955834038772204,
                   0.44702054608967046, 0.36497031976627814,
                   0.32686524671513867]
-    R_field_expected = [0.7748194655622028, 1.6891743746869623,
-                        0.2391448760845946, 0.3930485072481624,
-                        0.46024201824316496, 0.7908131539053926,
-                        1.107888585148295, 1.1979937822778755,
-                        0.546697311587283, 0.7689601418473516,
-                        0.7010188615283945, 1.5253575701045383,
-                        0.6465306847055379, 0.057619409150780655,
-                        0.49117769263971883, 0.7581964968439524,
-                        0.33767173920703913]
+    R_field_expected = [0.7748602055723072, 1.68916285656991,
+                        0.2390410750942766, 0.39299140575746455,
+                        0.46017184335592254, 0.7908104661070496,
+                        1.1080360648698795, 1.1972345733675918,
+                        0.5466971682822424, 0.7687976360088867,
+                        0.7011246672060931, 1.5262973089632887,
+                        0.6465710828171602, 0.057604042296535096,
+                        0.4910728743006163, 0.758549997947407,
+                        0.3381337394954748]
     R_co_expected = [0.4933886811405, 0.409272340260598,
                      0.061065818606649114, 0.03716502618826031,
                      0.1762464508068485, 0.38833015680462474,
