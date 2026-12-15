@@ -379,7 +379,31 @@ class TestModel():
     def test_scattering_cross_section(self, index_matrix):
         """Test that the scattering_cross_section() method returns reasonable
         values (the above tests mostly focus on the
-        differential_cross_section() method)
+        differential_cross_section() method).
+
+        In an absorbing matrix, the model integrates the far-field scattered
+        intensity at the particle surface, attenuated by exp(-2 Im(ka)) from
+        the center, and normalizes it to the incident power intercepted by the
+        particle. Because the incident beam is attenuated across the particle,
+        the intercepted power is 2F(u) times pi a^2 times the incident
+        intensity at the center, where u = 2 Im(ka) and
+            F(u) = [1 + (u - 1) exp(u)]/u^2
+        (Sudiarta and Chylek, J. Opt. Soc. Am. A 18(6): 1275-1278 (2001),
+        eq. 10). pymie calculates F(u) with _incident_power_factor(). In a
+        nonabsorbing matrix, u = 0, F = 1/2, and both factors are 1. pymie's
+        calc_cross_sections() calculates the integral of the far-field
+        intensity analytically, and the test applies the attenuation and
+        normalization factors to it, allowing the result to be compared to that
+        of structcol (which does the integral numerically to account for the
+        structure factor). When the structure factor is 1, the two calculations
+        should agree.
+
+        Note that we do not compare structcol's cross section to that
+        calculated by the Sudiarta method, which is the scattered power
+        crossing the particle surface. The Sudiarta cross section is larger
+        because near the particle the scattered field is larger than its
+        far-field form, so the matrix absorbs more of the scattered power there
+        than the far-field attenuation accounts for.
 
         """
         # scattering_cross_section() method is vectorized over wavelength
@@ -411,69 +435,19 @@ class TestModel():
         assert cscat.shape == (len(np.atleast_1d(wavelen)), 1)
         assert sc.Coord.VOLFRAC in cscat.coords
 
-        # now do calculation using Mie theory, using appropriate function for
-        # the cross-section
-        wavelen_media = wavelen/n_matrix.to_numpy()
-        if np.any(n_matrix.imag > 0):
-            nstop = mie._nstop(np.array(x).max())
-            albl = mie._scatcoeffs(m, x, nstop)
+        # Now calculate the cross section directly from Mie theory, using the
+        # method in pymie.calc_cross_sections().
+        k = 2*np.pi*n_matrix.to_numpy()/wavelen
+        ka = x[..., -1]
+        cscat_mie = (mie.calc_cross_sections(m, x)[0]/np.abs(k)**2
+                     * np.exp(-2*ka.imag)
+                     / (2*mie._incident_power_factor(2*ka.imag)))
+        cscat_mie = cscat_mie.to_preferred().magnitude
 
-            radius = self.ps_radius
-            cscat_sud = mie._cross_sections_complex_medium_sudiarta(*albl, x,
-                                                                    radius)
-            # Fu cross sections
-            cldl = mie._internal_coeffs(m, x, nstop)
-            x_med = sc.size_parameter(n_matrix, radius).to_numpy()
-            # fu calculation expects indexes as Quantity objects
-            n_particle = sc.Quantity(n_particle.to_numpy(), "")
-            n_medium = sc.Quantity(n_matrix.to_numpy(), "")
-
-            # for the moment, Fu calculations have to be looped over wavelength
-            # (this is because they are not yet set to take n_medium as an
-            # array)
-            c_fu_sca = np.zeros(len(wavelen))
-            c_fu_abs = np.zeros_like(c_fu_sca)
-            c_fu_ext = np.zeros_like(c_fu_sca)
-            for i in range(len(wavelen)):
-                c_fu_loop = \
-                    mie._cross_sections_complex_medium_fu(albl[0][i],
-                                                          albl[1][i],
-                                                          cldl[0][i],
-                                                          cldl[1][i],
-                                                          radius,
-                                                          n_particle[i],
-                                                          n_medium[i],
-                                                          x[i], x_med[i],
-                                                          wavelen[i])
-                # squeeze out the singleton wavelength dimension
-                c_fu_sca[i] = c_fu_loop[0].magnitude.squeeze()
-                c_fu_abs[i] = c_fu_loop[1].magnitude.squeeze()
-                c_fu_ext[i] = c_fu_loop[2].magnitude.squeeze()
-
-            # first check that the Fu and Sudiarta calculations agree (note:
-            # absorption cross-sections do not agree)
-            assert_allclose(c_fu_sca, cscat_sud[0].magnitude)
-
-        else:
-            cscat_sud = mie.calc_cross_sections(m, x)
-            k = 2*np.pi/wavelen_media
-            cscat_sud = cscat_sud/k**2
-
-        # Now check that the Mie calculation and Model method calculations
-        # agree.  We drop VOLFRAC dim, which is not in cscat_sud
+        # drop VOLFRAC dim, which is not in cscat_mie.  The quadrature error
+        # with 1000 angles is less than 5e-6.
         cscat = cscat.isel({sc.Coord.VOLFRAC: 0}, drop=True)
-        cscat_sud0 = cscat_sud[0].to_preferred().magnitude
-        assert_allclose(cscat, cscat_sud0, rtol=1e-2)
-        # Agreement is to within 1e-2 relative error for absorbing media
-        # (around 1e-3 but a little higher for certain wavelengths, and 1e-5
-        # for non-absorbing. The discrepancy in absorbing media doesn't seem to
-        # improve with more integration points, but gets worse with
-        # increasingly large imaginary component of the refractive index. Fu
-        # and Sudiarta calculations agree at n.imag = 1j, though absorption
-        # cross-sections do not agree.
-        #
-        # TODO: add more testing of Fu, Sudiarta cross sections in pymie, along
-        # with more tests of integrate_intensity_complex_medium()
+        assert_allclose(cscat, cscat_mie, rtol=1e-5)
 
     @pytest.mark.parametrize("volume_fraction", [1e-7, 1e-4, 1e-1, 0.30, 0.50])
     def test_scattering_cross_section_polarization(self, volume_fraction):
