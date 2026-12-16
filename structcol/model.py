@@ -821,9 +821,9 @@ def reflection(model, wavelen,
     # by accounting for refraction at the sample-medium interface.
     # (Snell's law: n_medium sin(theta_refr) = n_sample sin(alpha),
     # where alpha = pi - theta)
-    # TODO: use n_sample.real or abs(n_sample)?
-    sin_alpha_min = np.sin(np.pi-theta_refr_min) * n_medium / np.abs(n_sample)
-    sin_alpha_max = np.sin(np.pi-theta_refr_max) * n_medium / np.abs(n_sample)
+    # We use the real parts of the indices, as in sc.refraction()
+    sin_alpha_min = np.sin(np.pi-theta_refr_min) * n_medium.real/n_sample.real
+    sin_alpha_max = np.sin(np.pi-theta_refr_max) * n_medium.real/n_sample.real
     # calculate the corresponding scattered angles, where they exist.  Note
     # that the following code also handles two special cases:
     #
@@ -973,6 +973,14 @@ def fresnel_coeffs(n1, n2, incident_angle):
 
     Notes
     -----
+    Only the real parts of the indices are used, as in `sc.refraction()`. For
+    weakly absorbing media, the imaginary parts change the reflection
+    coefficients by a relative amount of order Im(n)^2/(Re(n2) - Re(n1))^2,
+    which is small unless the real parts nearly match (in which case the
+    reflection itself is small). In the single-scattering model and Monte Carlo
+    simulations, absorption is accounted for separately, through the absorption
+    coefficient in the bulk.
+
     Because this function is called many times in each Monte Carlo simulation,
     we broadcast the inputs against each other once and do the arithmetic in
     numpy, which avoids the overhead of creating a DataArray for every
@@ -1005,7 +1013,8 @@ def fresnel_coeffs(n1, n2, incident_angle):
     # These come from angles that are nan, which mark trajectories that have
     # not exited.
     with np.errstate(invalid="ignore", divide="ignore"):
-        n1, n2, theta = n1.data, n2.data, theta.data
+        # see Notes for why we take the real part
+        n1, n2, theta = n1.data.real, n2.data.real, theta.data
 
         # see, e.g., http://www.ece.rutgers.edu/~orfanidi/ewa/ch07.pdf
         # equations 7.4.2 for fresnel coefficients in terms of the incident

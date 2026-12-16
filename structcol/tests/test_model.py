@@ -1493,7 +1493,7 @@ def test_reflection_with_absorption_regression():
     refl = sc.model.reflection(model, wavelength)
 
     # Expected outputs
-    refl_before = 0.021033587562881664 # before absorption-medium changes: 0.020910087489548684; A/V:0.020791487299024698
+    refl_before = 0.021033364134067985 # before using the real part of the index at interfaces: 0.021033587562881664; before absorption-medium changes: 0.020910087489548684; A/V:0.020791487299024698
     g_before = 0.615077186076598 # before absorption-medium changes: 0.6150771860765984; A/V:0.61562921974002 # A/V:726274264.1349005
     #Before updating absorption in single scat:0.0044653875445681166
     #A/V:0.0044717814146885779 #A/V:0.006279358811781641
@@ -1528,7 +1528,7 @@ def test_reflection_with_absorption_regression():
     refl5 = sc.model.reflection(model, wavelength, thickness=thickness)
 
     # Expected outputs
-    refl5_before = 0.1388769130001031 # before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
+    refl5_before = 0.13887492444012633 # before using the real part of the index at interfaces: 0.1388769130001031; before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
     g5_before = -0.17627260066715963 # before absorption-medium changes: -0.176272600668118; A/V:-0.17376384100464944 #A/V:-209.15733480514967
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825

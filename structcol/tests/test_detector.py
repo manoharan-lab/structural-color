@@ -632,10 +632,10 @@ def test_reflection_core_shell():
     # 1.15.0; since the goal is to ensure that we get the same results for
     # homogeneous spheres as for index-matched core-shell spheres, this
     # difference should not concern us too much)
-    R_abs_before = 0.26871881463584063 # before removing kd attenuation: 0.2681653367165805; before Mie absorption correction: 0.29934054847159525; before rotation-order fix: 0.3079106226852705; before correcting nevents in sample_angles: 0.3956821177047554
-    R_cs_abs_before = 0.26871881463584063 # before removing kd attenuation: 0.2681653367165805; before Mie absorption correction: 0.2993405484715952; before rotation-order fix: 0.3079106226846794; before correcting nevents in sample_angles: 0.39568211770416667
-    T_abs_before = 0.00382295960812589 # before removing kd attenuation: 0.00376999491423193; before Mie absorption correction: 0.007571236538502646; before rotation-order fix: 0.02335228504958959; before correcting nevents in sample_angles: 0.009944245822685388
-    T_cs_abs_before = 0.00382295960812589 # before removing kd attenuation: 0.00376999491423193; before Mie absorption correction: 0.0075712365385026455; before rotation-order fix: 0.023352285049450985; before correcting nevents in sample_angles: 0.009944245822595715
+    R_abs_before = 0.2687172724462038 # before using the real part of the index at interfaces: 0.26871881463584063; before removing kd attenuation: 0.2681653367165805; before Mie absorption correction: 0.29934054847159525; before rotation-order fix: 0.3079106226852705; before correcting nevents in sample_angles: 0.3956821177047554
+    R_cs_abs_before = 0.2687172724462038 # before using the real part of the index at interfaces: 0.26871881463584063; before removing kd attenuation: 0.2681653367165805; before Mie absorption correction: 0.2993405484715952; before rotation-order fix: 0.3079106226846794; before correcting nevents in sample_angles: 0.39568211770416667
+    T_abs_before = 0.00382276259765685 # before using the real part of the index at interfaces: 0.00382295960812589; before removing kd attenuation: 0.00376999491423193; before Mie absorption correction: 0.007571236538502646; before rotation-order fix: 0.02335228504958959; before correcting nevents in sample_angles: 0.009944245822685388
+    T_cs_abs_before = 0.00382276259765684 # before using the real part of the index at interfaces: 0.00382295960812589; before removing kd attenuation: 0.00376999491423193; before Mie absorption correction: 0.0075712365385026455; before rotation-order fix: 0.023352285049450985; before correcting nevents in sample_angles: 0.009944245822595715
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with decimal=10)
@@ -667,10 +667,10 @@ def test_reflection_core_shell():
     assert_almost_equal(T_cs_abs, T_abs, decimal=6)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_abs_before = 0.19083810866907813 # before removing kd attenuation: 0.1898510438232083; before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
-    R_cs_abs_before = 0.19083810866907944 # before removing kd attenuation: 0.18985104382320966; before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
-    T_abs_before = 0.00024199369666729 # before removing kd attenuation: 0.00023059383268538; before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
-    T_cs_abs_before = 0.00024199369666731 # before removing kd attenuation: 0.0002305938326854; before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
+    R_abs_before = 0.1908340498223773 # before using the real part of the index at interfaces: 0.19083810866907813; before removing kd attenuation: 0.1898510438232083; before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    R_cs_abs_before = 0.1908340498223786 # before using the real part of the index at interfaces: 0.19083810866907944; before removing kd attenuation: 0.18985104382320966; before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    T_abs_before = 0.00024189019902909 # before using the real part of the index at interfaces: 0.00024199369666729; before removing kd attenuation: 0.00023059383268538; before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
+    T_cs_abs_before = 0.0002418901990291 # before using the real part of the index at interfaces: 0.00024199369666731; before removing kd attenuation: 0.0002305938326854; before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with default tolerance)
@@ -804,8 +804,8 @@ def test_reflection_absorption_mc():
 
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.17293328207878664
-    T_expected = 0.06517518680202194
+    R_expected = 0.17293191884344958
+    T_expected = 0.06517523183525537
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)

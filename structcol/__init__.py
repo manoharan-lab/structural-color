@@ -109,7 +109,7 @@ def _parse_input_coords(wavelen, thetas, phis=None):
 
 
 def refraction(angles, n_before, n_after):
-    '''
+    """
     Returns angles after refracting through an interface
 
     Parameters
@@ -121,10 +121,16 @@ def refraction(angles, n_before, n_after):
     n_after: float
         Refractive index of the medium light is going to
 
-    '''
-    # TODO: only real part of n_sample should be used
-    # for the calculation of angles of integration? Or abs(n_sample)?
-    snell = np.abs(n_before) / np.abs(n_after) * xr.DataArray(np.sin(angles))
+    Notes
+    -----
+    We use the real parts of the indices, based on the assumption that
+    absorption is weak (Im(n) << Re(n)). In this case, the transmitted wave is
+    nearly homogeneous, and its direction is that of Re(k). In the
+    single-scattering model and Monte Carlo simulations, absorption is
+    accounted for separately, through the absorption coefficient in the bulk.
+
+    """
+    snell = np.real(n_before) / np.real(n_after) * xr.DataArray(np.sin(angles))
     snell = xr.where(abs(snell) > 1, np.nan, snell) # this avoids a warning
     return np.arcsin(snell)
 
