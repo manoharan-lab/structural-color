@@ -448,6 +448,42 @@ class TestAbsorption():
         xr.testing.assert_allclose(mu_abs, number_density*cabs,
                                    rtol=10*volume_fraction)
 
+    @pytest.mark.xfail(strict=True)
+    def test_dilute_energy_balance(self):
+        """Test that for a dilute suspension of absorbing spheres in an
+        absorbing matrix, the power that each sphere removes from the incident
+        beam is accounted for by scattering and absorption in the simulation:
+        (mu_scat + mu_abs - 2 Im(k_matrix))/N, where N is the number density,
+        should equal the extinction cross section of a sphere in the matrix
+        [Bohren and Gilra]. This requires that the scattering and absorption
+        cross sections be normalized, like the extinction cross section, by
+        the incident intensity at the center of the sphere, where the
+        simulation evaluates the weight of the packet.
+
+        """
+        volume_fraction = 1e-4
+        index_matrix = sc.ConstantIndex(1.33 + 0.01j)
+        sphere = self.homogeneous
+        model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
+                                     sc.index.vacuum)
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+
+        n_matrix = index_matrix(self.wavelen)
+        m = sc.index.ratio(sphere.n(self.wavelen), n_matrix)
+        x = sc.size_parameter(n_matrix, sphere.radius_q)
+        k = 2*np.pi*n_matrix/self.wavelen_da
+        cext = (mie.calc_cross_sections(m.to_numpy(), x.to_numpy())[1]
+                / np.abs(k)**2)
+        number_density = model.number_density.to_preferred().magnitude
+        mu_ext = (sim.mu_scat + sim.mu_abs).isel({sc.Coord.VOLFRAC: 0},
+                                                 drop=True)
+        cext_sim = (mu_ext - 2*k.imag)/number_density
+
+        # rtol set by interactions between spheres, which change the
+        # extinction by a relative amount of order the volume fraction
+        xr.testing.assert_allclose(cext_sim, cext, rtol=10*volume_fraction)
+
     def test_particle_requires_effective_index(self):
         """Test that the absorption coefficient of a model with an absorbing
         particle cannot be calculated if the external index is not an
