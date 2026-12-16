@@ -346,7 +346,6 @@ class TestAbsorption():
                             sc.ConstantIndex(1.45)],
                            sc.Quantity([100, 150], "nm"))
 
-    @pytest.mark.xfail(strict=True)
     @pytest.mark.parametrize("sphere", [homogeneous, core_shell])
     def test_dilute_absorbing_spheres(self, sphere):
         """Test that for a dilute suspension of absorbing spheres in a
@@ -382,19 +381,20 @@ class TestAbsorption():
     @pytest.mark.parametrize("sphere, index_matrix",
         [(sc.Sphere(sc.ConstantIndex(1.59 + 0.01j), sc.Quantity(1, "nm")),
           sc.index.vacuum),
-         (sc.Sphere([sc.ConstantIndex(1.59 + 0.05j), sc.ConstantIndex(1.45)],
-                    sc.Quantity([0.6, 1], "nm")),
-          sc.index.vacuum),
          (sc.Sphere(sc.index.polystyrene, sc.Quantity(1, "nm")),
           sc.ConstantIndex(1.33 + 0.01j))])
     def test_small_spheres(self, sphere, index_matrix):
-        """Test that for spheres much smaller than the wavelength, the
-        absorption coefficient is determined by the imaginary part of the
+        """Test that for homogeneous spheres much smaller than the wavelength,
+        the absorption coefficient is determined by the imaginary part of the
         effective index at any volume fraction, as in a homogeneous absorbing
         medium. For particles that respond like dipoles, the effective-medium
         theory accounts for the absorption, including the effects of
         interactions between particles at high volume fraction, so the
         absorption coefficient should follow from the effective index alone.
+
+        Layered spheres are not tested because currently the effective index
+        treats each layer as a separate component, which does not give the
+        dipole response of a layered sphere.
 
         """
         volume_fraction = np.array([0.1, 0.3, 0.55])
@@ -410,7 +410,6 @@ class TestAbsorption():
         # (ka)^2, which is about 4e-4 for a 1-nm sphere at 400 nm
         xr.testing.assert_allclose(sim.mu_abs, mu_abs, rtol=1e-3)
 
-    @pytest.mark.xfail(strict=True)
     def test_dilute_absorbing_mixture(self):
         """Test that for a dilute mixture of two species of absorbing spheres
         in a nonabsorbing matrix, the absorption coefficient is the sum of the
@@ -448,6 +447,22 @@ class TestAbsorption():
         # by a relative amount of order the volume fraction
         xr.testing.assert_allclose(mu_abs, number_density*cabs,
                                    rtol=10*volume_fraction)
+
+    def test_particle_requires_effective_index(self):
+        """Test that the absorption coefficient of a model with an absorbing
+        particle cannot be calculated if the external index is not an
+        effective index, since the correction to the absorption assumes that
+        it is.
+
+        """
+        sphere = self.homogeneous
+        model = sc.model.FormStructureModel(sphere.form_factor, None,
+                                            sphere.radius_q,
+                                            sc.ConstantIndex(1.33),
+                                            sc.index.vacuum, particle=sphere,
+                                            volume_fraction=0.1)
+        with pytest.raises(ValueError):
+            model.absorption_coefficient(self.wavelen)
 
     @pytest.mark.parametrize("model",
         [sc.model.HardSpheres(sc.Sphere(sc.index.polystyrene,

@@ -632,10 +632,10 @@ def test_reflection_core_shell():
     # 1.15.0; since the goal is to ensure that we get the same results for
     # homogeneous spheres as for index-matched core-shell spheres, this
     # difference should not concern us too much)
-    R_abs_before = 0.29934054847159525 # before rotation-order fix: 0.3079106226852705; before correcting nevents in sample_angles: 0.3956821177047554
-    R_cs_abs_before = 0.2993405484715952 # before rotation-order fix: 0.3079106226846794; before correcting nevents in sample_angles: 0.39568211770416667
-    T_abs_before = 0.007571236538502646 # before rotation-order fix: 0.02335228504958959; before correcting nevents in sample_angles: 0.009944245822685388
-    T_cs_abs_before = 0.0075712365385026455 # before rotation-order fix: 0.023352285049450985; before correcting nevents in sample_angles: 0.009944245822595715
+    R_abs_before = 0.2681653367165805 # before Mie absorption correction: 0.29934054847159525; before rotation-order fix: 0.3079106226852705; before correcting nevents in sample_angles: 0.3956821177047554
+    R_cs_abs_before = 0.2681653367165805 # before Mie absorption correction: 0.2993405484715952; before rotation-order fix: 0.3079106226846794; before correcting nevents in sample_angles: 0.39568211770416667
+    T_abs_before = 0.00376999491423193 # before Mie absorption correction: 0.007571236538502646; before rotation-order fix: 0.02335228504958959; before correcting nevents in sample_angles: 0.009944245822685388
+    T_cs_abs_before = 0.00376999491423193 # before Mie absorption correction: 0.0075712365385026455; before rotation-order fix: 0.023352285049450985; before correcting nevents in sample_angles: 0.009944245822595715
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with decimal=10)
@@ -667,10 +667,10 @@ def test_reflection_core_shell():
     assert_almost_equal(T_cs_abs, T_abs, decimal=6)
 
     # Expected outputs, consistent with results expected from before refactoring
-    R_abs_before = 0.19150666240135467 # before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
-    R_cs_abs_before = 0.19150666240135467 # before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
-    T_abs_before = 0.0002499727434692313 # before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
-    T_cs_abs_before = 0.0002499727434692313 # before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
+    R_abs_before = 0.1898510438232083 # before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    R_cs_abs_before = 0.18985104382320966 # before Mie absorption correction: 0.19150666240135467; before rotation-order fix: 0.19121902522926137; before correcting nevents in sample_angles: 0.27087005070007175
+    T_abs_before = 0.00023059383268538 # before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
+    T_cs_abs_before = 0.0002305938326854 # before Mie absorption correction: 0.0002499727434692313; before rotation-order fix: 0.0038425936376528256; before correcting nevents in sample_angles: 0.0006391960305096798
 
     # increased acceptable error after fixing complex index handling in
     # detector.py (used to use assert_almost_equal with default tolerance)
@@ -779,6 +779,7 @@ def test_reflection_absorbing_particle_or_matrix():
     assert_almost_equal(R, R_abs, decimal=6)
     assert_almost_equal(T, T_abs, decimal=6)
 
+
 def test_reflection_absorption_mc():
     """
     Tests whether the reflectance is what we expect from a simulation on a film
@@ -803,11 +804,12 @@ def test_reflection_absorption_mc():
 
     R, T = calc_montecarlo(model, nevents, ntrajectories, wavelen, seed)
 
-    R_expected = 0.18878649628103858
-    T_expected = 0.07420053318570967
+    R_expected = 0.17261645725157762
+    T_expected = 0.06499645077755764
 
     assert_almost_equal(R, R_expected)
     assert_almost_equal(T, T_expected)
+
 
 def test_reflection_polydispersity():
     seed = 1
@@ -870,10 +872,10 @@ def test_reflection_polydispersity():
     assert_almost_equal(T_mono_abs, T_poly_abs, decimal=6)
 
     # Outputs before refactoring structcol
-    R_mono_abs_before = 0.5719161169602078 # before rotation-order fix: 0.5861304578863337; before correcting nevents in sample_angles: 0.6480185516058052
-    R_poly_abs_before = 0.5719161216598153 # before rotation-order fix: 0.5861304624420246; before correcting nevents in sample_angles: 0.6476683654364985
-    T_mono_abs_before = 0.10490796874465912 # before rotation-order fix: 0.11704096147886706; before correcting nevents in sample_angles: 0.09473841417422774
-    T_poly_abs_before = 0.10490797102136516 # before rotation-order fix: 0.11704096346317548; before correcting nevents in sample_angles: 0.09456832138047852
+    R_mono_abs_before = 0.5698365442446905 # before Mie absorption correction: 0.5719161169602078; before rotation-order fix: 0.5861304578863337; before correcting nevents in sample_angles: 0.6480185516058052
+    R_poly_abs_before = 0.5698365442445598 # before Mie absorption correction: 0.5719161216598153; before rotation-order fix: 0.5861304624420246; before correcting nevents in sample_angles: 0.6476683654364985
+    T_mono_abs_before = 0.10390181022985062 # before Mie absorption correction: 0.10490796874465912; before rotation-order fix: 0.11704096147886706; before correcting nevents in sample_angles: 0.09473841417422774
+    T_poly_abs_before = 0.10390181022978748 # before Mie absorption correction: 0.10490797102136516; before rotation-order fix: 0.11704096346317548; before correcting nevents in sample_angles: 0.09456832138047852
 
     assert_almost_equal(R_mono_abs, R_mono_abs_before)
     assert_almost_equal(R_poly_abs, R_poly_abs_before)
@@ -1090,7 +1092,7 @@ def test_detectors_mc():
     # test default detector (full reflection hemisphere)
     R, _ = det.calc_refl_trans(sim, thickness)
 
-    R_expected = 0.36420011798689306
+    R_expected = 0.34372281796179266
 
     assert_almost_equal(R, R_expected)
 
@@ -1100,7 +1102,7 @@ def test_detectors_mc():
     R, _ = det.calc_refl_trans(sim, thickness,
                                detection_angle = detection_angle)
 
-    R_expected = 0.3575078724366991
+    R_expected = 0.33730747005512346
 
     assert_almost_equal(R, R_expected)
 
@@ -1118,7 +1120,7 @@ def test_detectors_mc():
                                det_dist = det_dist,
                                plot_detector = False)
 
-    R_expected = 0.02381395542910328
+    R_expected = 0.02250872257762704
 
     assert_almost_equal(R, R_expected)
 
@@ -1126,7 +1128,7 @@ def test_detectors_mc():
     refl_renorm = det.normalize_refl_goniometer(R, det_dist, det_len,
                                                 det_theta)
 
-    refl_renorm_expected = 0.423210465064107 # before rotation-order fix: 0.4988708702766998
+    refl_renorm_expected = 0.40001447799951667 # before Mie absorption correction: 0.423210465064107; before rotation-order fix: 0.4988708702766998
 
     assert_almost_equal(refl_renorm, refl_renorm_expected)
 

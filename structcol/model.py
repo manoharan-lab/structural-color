@@ -109,6 +109,14 @@ class Model:
         cscat_total = self.scattering_cross_section(diff_cscat)
         return diff_cscat.loc["total"] / cscat_total
 
+    def absorption_coefficient(self, wavelen):
+        """Calculates the absorption coefficient of the sample as a function
+        of wavelength. This method, which depends on the structure, must be
+        implemented in derived classes.
+
+        """
+        raise NotImplementedError
+
 
 class FormStructureModel(Model):
     """Class for defining a model in which scattering is calculated from the
@@ -247,6 +255,119 @@ class FormStructureModel(Model):
 
         return diff_cscat
 
+    def absorption_coefficient(self, wavelen):
+        """Calculate the absorption coefficient of the sample.
+
+        If no particle is specified, the absorption coefficient is calculated
+        from the imaginary part of the external index, as for a homogeneous
+        absorbing medium. If a particle is specified, the absorption
+        coefficient includes the dependence of the absorption cross section of
+        the particle on its size (see Notes).
+
+        Parameters
+        ----------
+        wavelen : array-like of `sc.Quantity` [length]
+            Wavelengths of light in vacuum
+
+        Returns
+        -------
+        `xr.DataArray` :
+            Absorption coefficient, in inverse standard length units
+
+        Notes
+        -----
+        The effective index describes the sample in the quasistatic limit, in
+        which the spheres respond as dipoles. It includes the absorption of the
+        spheres and the matrix, and the interactions between the dipoles of the
+        spheres at high volume fraction. For spheres that are not small
+        compared to the wavelength, the absorption coefficient mu_abs differs
+        from its dipole value 2 Im(k_eff). We correct it as follows:
+
+            mu_abs = 2 Im(k_eff) + N (C_abs - C_abs_dipole),
+
+        where N is the number density, C_abs is the Mie absorption cross
+        section of a sphere in the effective medium (the same medium used to
+        calculate the scattering), and C_abs_dipole is its dipole limit in the
+        same medium. The correction treats each sphere independently: it
+        neglects interactions between the higher-order multipoles of
+        neighboring spheres.
+
+        For a homogeneous sphere of radius a and index m relative to the
+        medium, the scattering coefficient a_1 is -(2i/3) x^3 beta to leading
+        order in the size parameter x = ka, where beta = (m^2 - 1)/(m^2 + 2)
+        [Bohren and Huffman, sec. 5.1]. All other coefficients are of higher
+        order in x. Substituting into the extinction cross section for a sphere
+        in an absorbing medium, |k|^2 C_ext = 2 pi Re[(x*/x) sum_n (2n + 1)(a_n
+        + b_n)] [Bohren and Gilra], gives |k|^2 C_ext = 4 pi |x|^2 Im(x beta).
+        Dividing by |k|^2 gives
+
+            C_abs_dipole = 4 pi a^3 Im(k_eff beta),
+
+        where we use k = k_eff (since the dipole is embedded in the effective
+        medium). For real k_eff, this equation becomes Bohren and Huffman eq.
+        5.11.
+
+        We calculate C_abs_dipole in the same medium as C_abs, so that for
+        small spheres, the correction vanishes and mu_abs reduces to
+        2 Im(k_eff) at any volume fraction. For dilute spheres, the Bruggeman
+        and Maxwell-Garnett formulas both give, to first order in the volume
+        fraction f,
+
+            2 Im(k_eff) = 2 Im(k_matrix) + 3 f Im(k_matrix beta_matrix),
+
+        where beta_matrix is calculated from the index of the sphere relative
+        to the matrix. Since 3 f = 4 pi a^3 N, the second term is the dipole
+        absorption of the spheres in the matrix. As f goes to zero, k_eff
+        approaches k_matrix, the subtracted term approaches this dipole
+        absorption, and mu_abs reduces to 2 Im(k_matrix) + N C_abs: the
+        absorption of the matrix plus that of independent spheres of any size.
+
+        For a layered sphere, the effective index treats each layer as a
+        separate component, so that to first order in f the dipole term in
+        2 Im(k_eff) is a sum over layers. We use the same sum,
+
+            C_abs_dipole = 4 pi sum_j (a_j^3 - a_{j-1}^3) Im(k_eff beta_j),
+
+        where a_j is the outer radius of layer j (a_0 = 0) and beta_j is
+        calculated from the index of layer j, so that mu_abs reduces to 2
+        Im(k_matrix) + N C_abs for dilute layered spheres of any size. Note
+        that this sum is not the dipole absorption of the layered sphere
+        itself, which depends on the arrangement of the layers, so for small
+        layered spheres at high volume fraction mu_abs does not reduce to 2
+        Im(k_eff).
+
+        """
+        wavelen = wavelen.to_preferred()
+        wavelen_da = xr.DataArray(np.atleast_1d(wavelen.magnitude),
+                                  dims=sc.Coord.WAVELEN)
+        n_ext = self.index_external(wavelen)
+        # value when there is only the external medium
+        mu_abs = 4*np.pi*n_ext.imag/wavelen_da
+
+        particle = getattr(self, "particle", None)
+        if particle is None:
+            return mu_abs
+
+        n_particle = particle.n(wavelen)
+        if np.all(n_particle.imag == 0) and np.all(n_ext.imag == 0):
+            return mu_abs
+        if not isinstance(particle, sc.Sphere):
+            raise NotImplementedError("Absorption coefficient is implemented "
+                                      "only for spherical particles")
+
+        if not isinstance(self.index_external, sc.EffectiveIndex):
+            raise ValueError("Correcting the absorption coefficient for the "
+                             "size of the particle requires an effective "
+                             "index")
+
+        radius = xr.DataArray(np.atleast_1d(particle.radius),
+                              dims=sc.Coord.MAT)
+        dcabs = _mie_absorption_correction(n_particle, n_ext, radius)
+        number_density = xr.DataArray(
+            np.atleast_1d(self.number_density.to_preferred().magnitude),
+            coords={sc.Coord.VOLFRAC: np.atleast_1d(self.volume_fraction)})
+        return mu_abs + number_density*dcabs
+
     @property
     def number_density(self):
         try:
@@ -307,7 +428,7 @@ class HardSpheres(FormStructureModel):
 
         form_factor = self.sphere.form_factor
         super().__init__(form_factor, structure_factor, lengthscale,
-                         index_external, index_medium,
+                         index_external, index_medium, particle=self.sphere,
                          volume_fraction=volume_fraction)
 
     @property
@@ -514,6 +635,47 @@ class HardSphereMixture(Model):
         diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
 
         return diff_cscat
+
+    def absorption_coefficient(self, wavelen):
+        """Calculate the absorption coefficient of the sample, including the
+        dependence of the absorption cross section of the spheres on their
+        size.
+
+        Parameters
+        ----------
+        wavelen : array-like of `sc.Quantity` [length]
+            Wavelengths of light in vacuum
+
+        Returns
+        -------
+        `xr.DataArray` :
+            Absorption coefficient, in inverse standard length units
+
+        Notes
+        -----
+        Same as `FormStructureModel.absorption_coefficient()`, with the
+        difference between the Mie and dipole absorption cross sections
+        averaged over the discrete sizes of the mixture.
+
+        """
+        wavelen = wavelen.to_preferred()
+        wavelen_da = xr.DataArray(np.atleast_1d(wavelen.magnitude),
+                                  dims=sc.Coord.WAVELEN)
+        n_eff = self.index_external(wavelen)
+        mu_abs = 4*np.pi*n_eff.imag/wavelen_da
+
+        n_particle = self.sphere_dist.n(wavelen).isel(
+            {sc.Coord.SPECIES: self.mixture[sc.Coord.SPECIES]})
+        if np.all(n_particle.imag == 0) and np.all(n_eff.imag == 0):
+            return mu_abs
+
+        radius = (self.mixture["diameter"]/2).expand_dims(sc.Coord.MAT)
+        dcabs = _mie_absorption_correction(n_particle, n_eff, radius)
+        dcabs = (self.mixture["number_fraction"]*dcabs).sum(sc.Coord.SIZEIDX)
+        number_density = xr.DataArray(
+            np.atleast_1d(self.number_density.to_preferred().magnitude),
+            coords={sc.Coord.VOLFRAC: np.atleast_1d(self.volume_fraction)})
+        return mu_abs + number_density*dcabs
 
     @property
     def number_density(self):
@@ -771,13 +933,7 @@ def reflection(model, wavelen,
     # calculate the absorption cross section. Requires particle index or number
     # density, which must be specified if using FormStructureModel
     if np.any(np.abs(n_sample.imag) > 0.0) and rho is not None:
-        # The absorption coefficient can be calculated from the imaginary
-        # component of the sample's refractive index
-        # (below, we ensure proper broadcasting against other dims in n_sample,
-        # such as volume_fraction)
-        wavelen_da = xr.DataArray(wavelen.magnitude,
-                                  coords={sc.Coord.WAVELEN: wavelen.magnitude})
-        mu_abs = 4 * np.pi * n_sample.imag / wavelen_da
+        mu_abs = model.absorption_coefficient(wavelen)
         cabs_total = mu_abs / rho
     elif (isinstance(model, HardSphereMixture)
           and np.all(np.abs(n_sample.imag) == 0.0)):
@@ -924,6 +1080,40 @@ def fresnel_coeffs(n1, n2, incident_angle):
                                   sc.Coord.POL: ["par", "perp"]},
                           attrs=attrs)
     return coeffs
+
+
+def _mie_absorption_correction(n_particle, n_eff, radius):
+    """Calculates the difference between the absorption cross section of a
+    sphere from Mie theory and its dipole limit, both in a medium of index
+    n_eff (see `FormStructureModel.absorption_coefficient()`).
+
+    Parameters
+    ----------
+    n_particle : `xr.DataArray`
+        Index of each layer of the sphere
+    n_eff : `xr.DataArray`
+        Effective index of the medium around the sphere
+    radius : `xr.DataArray`
+        Outer radius of each layer, along the material dimension, in standard
+        length units
+
+    Returns
+    -------
+    `xr.DataArray` :
+        C_abs - C_abs_dipole, in standard area units
+
+    """
+    k = sc.wavevector(n_eff)
+    m = sc.index.ratio(n_particle, n_eff)
+    x = k*radius
+    cabs = xr.apply_ufunc(lambda m, x: mie.calc_cross_sections(m, x)[2],
+                          m, x, input_core_dims=[[sc.Coord.MAT],
+                                                 [sc.Coord.MAT]])/np.abs(k)**2
+    layer_volume = (4*np.pi/3)*(radius**3 - radius.shift({sc.Coord.MAT: 1},
+                                                         fill_value=0)**3)
+    beta = (m**2 - 1)/(m**2 + 2)
+    cabs_dipole = 3*(layer_volume*(k*beta).imag).sum(sc.Coord.MAT)
+    return cabs - cabs_dipole
 
 
 def _integrate_intensity(diff_cscat, phi_min=0, phi_max=2*np.pi):

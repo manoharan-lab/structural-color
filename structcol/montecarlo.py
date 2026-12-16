@@ -330,9 +330,6 @@ class Simulation:
 
         wavelen = wavelen.to_preferred()
         self.wavelen = wavelen
-        wavelen_da = xr.DataArray(np.atleast_1d(wavelen.magnitude),
-                                  dims=sc.Coord.WAVELEN)
-
         self.model = model
 
         n_sample = model.index_external(wavelen)
@@ -366,7 +363,7 @@ class Simulation:
 
         # calculate scattering and absorption coefficients in standard units
         self.mu_scat = (model.number_density.to_preferred().magnitude * cscat)
-        self.mu_abs = 4*np.pi * n_sample.imag / wavelen_da
+        self.mu_abs = model.absorption_coefficient(wavelen)
 
         # store leading dimensions (any dimensions to broadcast over, such as
         # wavelength or volume fraction).  These are determined by phase func
