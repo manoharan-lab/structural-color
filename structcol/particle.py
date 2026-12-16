@@ -322,21 +322,10 @@ class Sphere(Particle):
         m = sc.index.ratio(n_particle, n_ext)
         x = sc.size_parameter(n_ext, self.radius_q)
 
-        # calculate form factor at radius of particle for absorbing systems
-        if np.any(n_ext.imag > 0):
-            kd = sc.size_parameter(n_ext, self.outer_radius_q)
-            # don't need MAT coord on kd (which is always 0 because
-            # outer_radius() returns a scalar)
-            kd = kd.isel({sc.Coord.MAT: 0}, drop=True)
-        else:
-            kd = None
-
-        form_factor = _form_factor(m, x, thetas, kd=kd, phis=phis,
+        form_factor = _form_factor(m, x, thetas, phis=phis,
                                    polarization=polarization)
 
         # add attributes to the DataArray
-        if kd is not None:
-            form_factor.attrs["kd"] = sc.wavevector(n_ext) * self.outer_radius
         form_factor.attrs["polarization"] = polarization
         form_factor.attrs[sc.Attr.LENGTH_UNIT] = wavelen.units
 
@@ -683,8 +672,7 @@ class SphereDistribution:
                            "number_fraction": number_fraction})
 
 
-def _form_factor(m, x, angles, kd=None, phis=None,
-                 polarization=mie.UNPOLARIZED):
+def _form_factor(m, x, angles, phis=None, polarization=mie.UNPOLARIZED):
     """Wrapper around pymie form-factor routines. Vectorizes calculation over
     coordinates in m and x DataArrays using xr.apply_ufunc(). Called internally
     by form_factor() methods.
@@ -703,9 +691,12 @@ def _form_factor(m, x, angles, kd=None, phis=None,
 
     exclude_dims = {sc.Coord.MAT}
 
+    # We set kd to None, so the far-field intensity is not attenuated: the
+    # cross sections are normalized by the incident intensity at the center of
+    # the particle, whether the medium is absorbing or not
     kwargs = {"polarization": polarization}
     form_factor = xr.apply_ufunc(mie.calc_ang_scat,
-                                 m, x, angles, kd, phis,
+                                 m, x, angles, None, phis,
                                  kwargs=kwargs,
                                  output_core_dims=output_core_dims,
                                  input_core_dims=input_core_dims,

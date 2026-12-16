@@ -306,19 +306,15 @@ class TestParticle():
         # Although Sphere.form_factor() calls the same function
         # (calc_ang_scat) used here, the results may not be equal if
         # units are converted in different ways. So to test for equality, we
-        # first convert radius and distance to preferred units.
+        # first convert radius to preferred units.
         radius = sc.Quantity("120.0 nm").to_preferred()
         sphere = sc.Sphere(sc.ConstantIndex(1.5+0.001j), radius)
-        distance = radius
         index_matrix = sc.ConstantIndex(1.0+0.001j)
         angles = sc.Quantity(np.linspace(0, 90., 10),
                              "deg").to("rad").magnitude
 
         m = sc.index.ratio(sphere.n(wavelen), index_matrix(wavelen)).to_numpy()
         x = sc.size_parameter(index_matrix(wavelen), radius).to_numpy()
-        k = 2 * np.pi * index_matrix(wavelen).to_numpy() / wavelen
-        k = k.to_preferred()
-        kd = (k*distance).to("").magnitude
 
         wavelength, thetas, _ = sc._parse_input_coords(wavelen, angles)
         ff = sphere.form_factor(wavelength, thetas, index_matrix)
@@ -326,7 +322,7 @@ class TestParticle():
         # check shape (should include size-1 dimension for wavelength)
         assert ff.shape == (2, 1, len(angles))
 
-        iparperp_mie = mie.calc_ang_scat(m, x, angles, kd)
+        iparperp_mie = mie.calc_ang_scat(m, x, angles)
 
         assert_equal(ff.loc["par"].to_numpy(), iparperp_mie[..., 0])
         assert_equal(ff.loc["perp"].to_numpy(), iparperp_mie[..., 1])

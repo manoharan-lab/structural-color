@@ -246,9 +246,6 @@ class FormStructureModel(Model):
         # store form-factor options in attributes, so that we don't have to
         # pass them again
         diff_cscat.attrs.update(ff_kwargs)
-        # add kd to the attributes in case there is absorption in the matrix
-        if np.any(n_ext.imag > 0):
-            diff_cscat.attrs["kd"] = (k * self.lengthscale.magnitude)
         # and ensure length scale is present
         if sc.Attr.LENGTH_UNIT not in diff_cscat.attrs:
             diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
@@ -487,15 +484,6 @@ class HardSphereMixture(Model):
     is real and symmetric, the sum is real. For one size component it reduces
     to |A|^2 S/2, the product of the form factor and the structure factor.
 
-    If the effective medium absorbs, the differential cross section is
-    multiplied by the attenuation factor exp(-2 Im(k) <a>), and the
-    scattering cross section by the Sudiarta-Chylek factor, both evaluated at
-    the number-averaged radius <a> (see `mie.calc_ang_scat()` and
-    `mie.integrate_intensity()`). For a single monodisperse species, this is
-    the same convention as in `HardSpheres`. For a mixture it is an
-    approximation: the attenuation for size class j differs by a relative
-    amount of about 2 Im(k)(a_j - <a>).
-
     Only unpolarized light is supported, so the differential cross section
     does not depend on the azimuthal angle phi, and the model cannot be used
     in Monte Carlo simulations that track fields or include fine surface
@@ -546,10 +534,8 @@ class HardSphereMixture(Model):
         # The partial structure factors are calculated as a function of q<d>,
         # where <d> is the number-averaged diameter. So the `lengthscale`
         # attribute of the structure factor is the diameter. However, the
-        # length scale needed to nondimensionalize k in the calculation of the
-        # Sudiarta-Chylek factor is the radius. The radius is also used to
-        # calculate the size parameter. So we set the model length scale to the
-        # radius.
+        # radius is used to calculate the size parameter. So we set the model
+        # length scale to the radius.
         self.lengthscale = self.structure_factor.lengthscale/2
 
         super().__init__(index_medium)
@@ -611,14 +597,6 @@ class HardSphereMixture(Model):
         # multiply by 1/|k|^2 to get a dimensional differential cross-section
         diff_cscat = diff_cscat/np.abs(k)**2
 
-        # in an absorbing medium, attenuate the scattered intensity to the
-        # number-averaged radius, and store kd so that the Sudiarta-Chylek
-        # factor is applied when integrating (see Notes)
-        kd = k * self.lengthscale.to_preferred().magnitude
-        absorbing = np.any(n_ext.imag > 0)
-        if absorbing:
-            diff_cscat = diff_cscat * np.exp(-2*kd.imag)
-
         diff_cscat_total = diff_cscat.sum(sc.Coord.POL)
         diff_cscat_total.coords[sc.Coord.POL] = "total"
         diff_cscat = xr.concat([diff_cscat, diff_cscat_total],
@@ -630,8 +608,6 @@ class HardSphereMixture(Model):
         diff_cscat = diff_cscat.transpose(sc.Coord.POL, ...)
 
         diff_cscat.attrs["polarization"] = mie.UNPOLARIZED
-        if absorbing:
-            diff_cscat.attrs["kd"] = kd
         diff_cscat.attrs[sc.Attr.LENGTH_UNIT] = sc.LENGTH_UNIT
 
         return diff_cscat
@@ -1121,9 +1097,6 @@ def _integrate_intensity(diff_cscat, phi_min=0, phi_max=2*np.pi):
     section, integrated over both polarization channels.
 
     """
-    kd = diff_cscat.attrs.get("kd")
-    if kd is None:
-        kd = 1
     polarization = diff_cscat.attrs.get("polarization", mie.UNPOLARIZED)
     thetas = diff_cscat.coords[sc.Coord.THETA]
     dscat_input_dims = [sc.Coord.THETAIDX]
@@ -1138,10 +1111,10 @@ def _integrate_intensity(diff_cscat, phi_min=0, phi_max=2*np.pi):
               "phi_min": phi_min, "phi_max": phi_max}
     sigmas = xr.apply_ufunc(mie.integrate_intensity,
                             diff_cscat.sel({sc.Coord.POL: ["par", "perp"]}),
-                            thetas, kd,
+                            thetas,
                             kwargs=kwargs,
                             input_core_dims=[dscat_input_dims,
-                                             [sc.Coord.THETAIDX], []])
+                                             [sc.Coord.THETAIDX]])
 
     return sigmas
 

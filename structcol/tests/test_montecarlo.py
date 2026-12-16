@@ -448,7 +448,6 @@ class TestAbsorption():
         xr.testing.assert_allclose(mu_abs, number_density*cabs,
                                    rtol=10*volume_fraction)
 
-    @pytest.mark.xfail(strict=True)
     def test_dilute_energy_balance(self):
         """Test that for a dilute suspension of absorbing spheres in an
         absorbing matrix, the power that each sphere removes from the incident

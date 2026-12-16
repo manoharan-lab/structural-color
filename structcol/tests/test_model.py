@@ -382,28 +382,27 @@ class TestModel():
         differential_cross_section() method).
 
         In an absorbing matrix, the model integrates the far-field scattered
-        intensity at the particle surface, attenuated by exp(-2 Im(ka)) from
-        the center, and normalizes it to the incident power intercepted by the
-        particle. Because the incident beam is attenuated across the particle,
-        the intercepted power is 2F(u) times pi a^2 times the incident
-        intensity at the center, where u = 2 Im(ka) and
-            F(u) = [1 + (u - 1) exp(u)]/u^2
-        (Sudiarta and Chylek, J. Opt. Soc. Am. A 18(6): 1275-1278 (2001),
-        eq. 10). pymie calculates F(u) with _incident_power_factor(). In a
-        nonabsorbing matrix, u = 0, F = 1/2, and both factors are 1. pymie's
-        calc_cross_sections() calculates the integral of the far-field
-        intensity analytically, and the test applies the attenuation and
-        normalization factors to it, allowing the result to be compared to that
-        of structcol (which does the integral numerically to account for the
-        structure factor). When the structure factor is 1, the two calculations
-        should agree.
+        intensity, extrapolated back to the center of the particle without
+        attenuation, and normalizes it to the incident intensity at the center.
+        pymie's calc_cross_sections() calculates the same integral
+        analytically, allowing the result to be compared to that of structcol
+        (which does the integral numerically to account for the structure
+        factor). When the structure factor is 1, the two calculations should
+        agree.
 
         Note that we do not compare structcol's cross section to that
         calculated by the Sudiarta method, which is the scattered power
-        crossing the particle surface. The Sudiarta cross section is larger
-        because near the particle the scattered field is larger than its
-        far-field form, so the matrix absorbs more of the scattered power there
-        than the far-field attenuation accounts for.
+        crossing the particle surface, normalized by the incident power on the
+        illuminated hemisphere. That cross section describes the particle
+        alone. In the Monte Carlo simulation, the weight of a packet is
+        evaluated at the center of each scatterer, and the medium absorbs along
+        the entire path between centers, so the scattering, extinction, and
+        absorption cross sections must all be normalized by the incident
+        intensity at the center (see test_dilute_energy_balance in
+        test_montecarlo.py). The Sudiarta cross section is also larger than the
+        far-field cross section attenuated to the surface, because near the
+        particle the scattered field is larger than its far-field form, so the
+        matrix absorbs more of the scattered power there.
 
         """
         # scattering_cross_section() method is vectorized over wavelength
@@ -438,10 +437,7 @@ class TestModel():
         # Now calculate the cross section directly from Mie theory, using the
         # method in pymie.calc_cross_sections().
         k = 2*np.pi*n_matrix.to_numpy()/wavelen
-        ka = x[..., -1]
-        cscat_mie = (mie.calc_cross_sections(m, x)[0]/np.abs(k)**2
-                     * np.exp(-2*ka.imag)
-                     / (2*mie._incident_power_factor(2*ka.imag)))
+        cscat_mie = mie.calc_cross_sections(m, x)[0]/np.abs(k)**2
         cscat_mie = cscat_mie.to_preferred().magnitude
 
         # drop VOLFRAC dim, which is not in cscat_mie.  The quadrature error
@@ -735,9 +731,10 @@ class TestHardSphereMixture():
             refl[i] = sc.model.reflection(model, wavelength,
                                           thickness=thickness)
 
-        # the absorbing calculation includes the attenuation and
-        # Sudiarta-Chylek factors, which differ from 1 by about 1e-20, so the
-        # results should agree to within roundoff
+        # in the absorbing calculation, the size parameters are complex and
+        # reflection() calculates the absorption from the model's absorption
+        # coefficient, rather than setting it to zero. The imaginary parts are
+        # of order 1e-20, so the results should agree to within roundoff
         xr.testing.assert_allclose(refl[0], refl[1], rtol=1e-13, atol=0)
 
     @pytest.mark.parametrize("pdi", [0, 0.2])
