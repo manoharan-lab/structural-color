@@ -1441,9 +1441,11 @@ class Simulation:
 
         # calculate the step propagation factor. Note that step is in units of
         # sc.LENGTH_UNIT and k is in units of 1/sc.LENGTH_UNIT, so the product
-        # is the dimensionless accumulated phase k*distance.
+        # is the dimensionless accumulated phase k*distance. The phase is set
+        # by Re(k); absorption is accounted for separately, through the
+        # absorption coefficient (see sc.refraction())
         step_cumul = step.cumsum("event")
-        step_phase_factor = np.exp(1j*np.abs(k)*step_cumul)
+        step_phase_factor = np.exp(1j*k.real*step_cumul)
         # shift event coord so that step_phase_factor maps correctly onto field
         step_phase_factor.coords["event"] = range(1, self.nevents + 1)
 

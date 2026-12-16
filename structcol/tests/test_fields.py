@@ -551,7 +551,9 @@ def test_field_reflectance_mc():
     # was used to calculate refraction
     #
     # changed again when ql was changed to use real part of x
-    refl_fields_expected = 0.28345862500973285
+    #
+    # changed again when propagation phase was changed to use Re(k)
+    refl_fields_expected = 0.28346020939090505
     refl_intensity_expected = 0.4090994959720037
 
     assert_allclose(refl_fields, refl_fields_expected)
