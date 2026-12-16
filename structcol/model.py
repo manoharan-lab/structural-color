@@ -903,7 +903,8 @@ def reflection(model, wavelen,
     else:
         # Calculate the transport length for unpolarized light (see eq. 5 of
         # Kaplan, Dinsmore, Yodh, Pine, PRE 50(6): 4827, 1994)
-        # TODO is this cscat or cext_tot?
+        # We use cscat (rather than cext_tot) because the transport length
+        # depends only on scattering
         transport_length = 1/(1.0-asymmetry_parameter)/rho/cscat_total
 
     # calculate the absorption cross section. Requires particle index or number
@@ -938,8 +939,7 @@ def reflection(model, wavelen,
         factor = 1.0
     elif rho is not None:
         # use Beer-Lambert law to account for attenuation
-        factor = ((1.0 - np.exp(-rho * cext_total * thickness))
-                  * cscat_total/cext_total)
+        factor = 1.0 - np.exp(-rho * cext_total * thickness)
     else:
         # Assume infinite thickness
         warnings.warn("Number density cannot be calculated for model. "

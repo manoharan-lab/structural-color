@@ -1534,17 +1534,14 @@ def test_reflection_with_absorption_regression():
                                  index_medium)
     refl5 = sc.model.reflection(model, wavelength, thickness=thickness)
 
-    # Outputs before refactoring structcol
-    refl5_before = 0.11395667616828457 # A/V:0.11277597784758357
+    # Expected outputs
+    refl5_before = 0.1388769130001031 # before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
     g5_before = -0.176272600668118 # A/V:-0.17376384100464944 #A/V:-209.15733480514967
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825
     lstar5_before = sc.Quantity(0.01163694691, "mm")
 
-    # output values above for reflectances are off by almost 10%. rtols based
-    # on previous revision's (decimal) tolerances for
-    # assert_array_almost_equal()
-    assert_allclose(refl5.reflectance, refl5_before, rtol=1e-1)
+    assert_allclose(refl5.reflectance, refl5_before)
     assert_allclose(refl5.g, g5_before)
     assert_allclose(refl5.lstar, lstar5_before.to_preferred(),
                     rtol=1e-2)
@@ -1572,7 +1569,6 @@ def test_g_transport_length():
     xr.testing.assert_equal(refl1.lstar, refl2.lstar)
 
 
-@pytest.mark.xfail(strict=True)
 def test_reflection_thick_film_limit():
     """Test that for an absorbing sample, the reflectance of a film much
     thicker than the extinction length is the same as that of a semi-infinite
