@@ -565,6 +565,7 @@ def calc_d_avg(volume_fraction, radius):
 
     return d_avg
 
+
 def calc_mu_scat_abs(refl_per_traj, trans_per_traj, refl_indices,
                      trans_indices, volume_fraction, radius, n_sample,
                      wavelength):
@@ -596,12 +597,13 @@ def calc_mu_scat_abs(refl_per_traj, trans_per_traj, refl_indices,
 
         l_abs = 1/(number density * total absorption cross section)
 
-    and the total absorption cross section is found by subtracting the
+    and the total absorption cross section is found from the fraction of
+    incident weight that is not reflected or transmitted:
 
         total absorption cross section = power absorbed / incident intensity
-                    = power absorbed / (incident power / indcident area)
-                    = power absorbed / incident power *2*pi*radius**2
-                    = (absobred fraction)*2*pi*radius**2
+                    = power absorbed / (incident power / incident area)
+                    = power absorbed / incident power *pi*radius**2
+                    = (absorbed fraction)*pi*radius**2
 
     Parameters
     ----------
@@ -662,6 +664,7 @@ def calc_mu_scat_abs(refl_per_traj, trans_per_traj, refl_indices,
     mu_abs = mu_abs_sphere + mu_abs_matrix * (1 - volume_fraction)
 
     return mu_scat, mu_abs
+
 
 def calc_scat_bulk(refl_per_traj,
                    trans_per_traj,
