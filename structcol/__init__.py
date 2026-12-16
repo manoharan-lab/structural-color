@@ -297,14 +297,23 @@ def ql(n_medium, lengthscale, angles):
     ndarray :
         `xr.DataArray` with dimensions wavelength, angle
 
+    Notes
+    -----
+    The structure factor depends on the phase differences between waves
+    scattered by different particles, which are set by Re(k). Im(k) attenuates
+    the waves, but we assume absorption is weak so that this attenuation does
+    not affect the structure factor. The criterion for weak absorption is that
+    Im(k) times the distance over which particle positions are correlated is
+    small.
+
     """
     # Use outer radius for multilayer particles (LAYER=-1)
     x = size_parameter(n_medium, lengthscale).isel({Coord.LAYER: -1},
                                                    drop=True)
 
-    # this should automatically broadcast since angles is a DataArray
-    # TODO: should it be x.real or x.abs?
-    ql = 4*np.abs(x)*np.sin(angles/2)
+    # See Notes for why we take the real part
+    # (ql should automatically broadcast since angles is a DataArray)
+    ql = 4*x.real*np.sin(angles/2)
 
     return ql
 

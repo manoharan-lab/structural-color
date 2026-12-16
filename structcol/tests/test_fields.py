@@ -549,8 +549,10 @@ def test_field_reflectance_mc():
     #
     # changed again when real part of the index (rather than absolute value)
     # was used to calculate refraction
-    refl_fields_expected = 0.28346932777177897
-    refl_intensity_expected = 0.4090994997197285
+    #
+    # changed again when ql was changed to use real part of x
+    refl_fields_expected = 0.28345862500973285
+    refl_intensity_expected = 0.4090994959720037
 
     assert_allclose(refl_fields, refl_fields_expected)
     assert_allclose(reflectance, refl_intensity_expected)

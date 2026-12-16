@@ -1513,7 +1513,7 @@ def test_reflection_with_absorption_regression():
                                                   thickness=thickness)
 
     # Expected outputs
-    g3_before = -0.6356307606571486 # before absorption-medium changes: -0.6356307606571816; A/V:-27901.50120849103
+    g3_before = -0.6356308395615773 # before using the real part of the size parameter in ql(): -0.6356307606571486; before absorption-medium changes: -0.6356307606571816; A/V:-27901.50120849103
     # we don't compare the reflection or transport length to what we had
     # before, since without a form factor the scattering cross-section isn't
     # well defined (the magnitude depends on the convention we use to assign a
@@ -1528,11 +1528,11 @@ def test_reflection_with_absorption_regression():
     refl5 = sc.model.reflection(model, wavelength, thickness=thickness)
 
     # Expected outputs
-    refl5_before = 0.13887492444012633 # before using the real part of the index at interfaces: 0.1388769130001031; before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
-    g5_before = -0.17627260066715963 # before absorption-medium changes: -0.176272600668118; A/V:-0.17376384100464944 #A/V:-209.15733480514967
+    refl5_before = 0.13887493656872282 # before using the real part of the size parameter in ql(): 0.13887492444012633; before using the real part of the index at interfaces: 0.1388769130001031; before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
+    g5_before = -0.17627258679569505 # before using the real part of the size parameter in ql(): -0.17627260066715963; before absorption-medium changes: -0.176272600668118; A/V:-0.17376384100464944 #A/V:-209.15733480514967
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825
-    lstar5_before = sc.Quantity(0.011613801233302722, "mm") # before absorption-medium changes: 0.01163694691
+    lstar5_before = sc.Quantity(0.011613804546144075, "mm") # before using the real part of the size parameter in ql(): 0.011613801233302722; before absorption-medium changes: 0.01163694691
 
     assert_allclose(refl5.reflectance, refl5_before)
     assert_allclose(refl5.g, g5_before)
