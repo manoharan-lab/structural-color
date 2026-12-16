@@ -1492,19 +1492,16 @@ def test_reflection_with_absorption_regression():
                                         volume_fraction=volume_fraction)
     refl = sc.model.reflection(model, wavelength)
 
-    # Outputs before refactoring structcol
-    refl_before = 0.020910087489548684 # A/V:0.020791487299024698
-    g_before = 0.6150771860765984 # A/V:0.61562921974002 # A/V:726274264.1349005
+    # Expected outputs
+    refl_before = 0.021033587562881664 # before absorption-medium changes: 0.020910087489548684; A/V:0.020791487299024698
+    g_before = 0.615077186076598 # before absorption-medium changes: 0.6150771860765984; A/V:0.61562921974002 # A/V:726274264.1349005
     #Before updating absorption in single scat:0.0044653875445681166
     #A/V:0.0044717814146885779 #A/V:0.006279358811781641
-    lstar_before = sc.Quantity(0.0037892294836040373, "mm")
+    lstar_before = sc.Quantity(0.003781692774854233, "mm") # before absorption-medium changes: 0.0037892294836040373
 
-    # rtols here are based on decimal precisions of assert_array_almost_equal
-    # tests in previous revision
-    assert_allclose(refl.reflectance, refl_before, rtol=1e-2)
+    assert_allclose(refl.reflectance, refl_before)
     assert_allclose(refl.g, g_before)
-    assert_allclose(refl.lstar, lstar_before.to_preferred(),
-                    rtol=1e-2)
+    assert_allclose(refl.lstar, lstar_before.to_preferred())
 
     # structure factor only
     py_structure = sc.structure.PercusYevick(volume_fraction)
@@ -1515,19 +1512,15 @@ def test_reflection_with_absorption_regression():
     refl3 = sc.model.reflection(model, wavelength,
                                                   thickness=thickness)
 
-    # Outputs before refactoring structcol. Changed a couple values after
-    # re-implementing absorption into model.reflection() (now uses n_sample.imag
-    # to calculate the absorption cross section, in the same way as montecarlo.py)
-    g3_before = -0.6356307606571816 #A/V:-27901.50120849103
-
+    # Expected outputs
+    g3_before = -0.6356307606571486 # before absorption-medium changes: -0.6356307606571816; A/V:-27901.50120849103
     # we don't compare the reflection or transport length to what we had
     # before, since without a form factor the scattering cross-section isn't
     # well defined (the magnitude depends on the convention we use to assign a
     # form factor when form_factor=None).  However, the asymmetry parameter
     # does not depend on the magnitude of the cross-section, so can be compared
     # to previous results.
-    rtol = 1e-11
-    assert_allclose(refl3.g, g3_before, rtol=rtol)
+    assert_allclose(refl3.g, g3_before)
 
     # both form and structure factors (HardSpheres model)
     model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
@@ -1536,15 +1529,14 @@ def test_reflection_with_absorption_regression():
 
     # Expected outputs
     refl5_before = 0.1388769130001031 # before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
-    g5_before = -0.176272600668118 # A/V:-0.17376384100464944 #A/V:-209.15733480514967
+    g5_before = -0.17627260066715963 # before absorption-medium changes: -0.176272600668118; A/V:-0.17376384100464944 #A/V:-209.15733480514967
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825
-    lstar5_before = sc.Quantity(0.01163694691, "mm")
+    lstar5_before = sc.Quantity(0.011613801233302722, "mm") # before absorption-medium changes: 0.01163694691
 
     assert_allclose(refl5.reflectance, refl5_before)
     assert_allclose(refl5.g, g5_before)
-    assert_allclose(refl5.lstar, lstar5_before.to_preferred(),
-                    rtol=1e-2)
+    assert_allclose(refl5.lstar, lstar5_before.to_preferred())
 
 
 def test_g_transport_length():

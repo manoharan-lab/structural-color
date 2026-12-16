@@ -801,12 +801,6 @@ def reflection(model, wavelen,
     wavelen = wavelen.to_preferred()
     n_sample = model.index_external(wavelen)
     n_medium = model.index_medium(wavelen)
-    if isinstance(model, HardSpheres):
-        n_particle = model.sphere.n(wavelen)
-    elif isinstance(getattr(model, "particle", None), sc.Sphere):
-        n_particle = model.particle.n(wavelen)
-    else:
-        n_particle = None
     if thickness is not None:
         thickness = thickness.to_preferred().magnitude
 
@@ -871,9 +865,8 @@ def reflection(model, wavelen,
     transmission = fresnel_coeffs(n_sample, n_medium, np.pi-angles).loc["t"]
 
     # calculate the differential cross section in the detected range of angles
-    # and in the total angles. We calculate it at a distance = radius when
-    # there is absorption in the system, neglecting the near fields. When there
-    # isn't absorption, the distance does not enter the calculation.
+    # and in the total angles. This works for either an absorbing or a
+    # nonabsorbing medium.
     diff_cs_detected = model.differential_cross_section(wavelen, angles)
     diff_cs_total = model.differential_cross_section(wavelen, angles_tot)
 
@@ -907,25 +900,11 @@ def reflection(model, wavelen,
         # depends only on scattering
         transport_length = 1/(1.0-asymmetry_parameter)/rho/cscat_total
 
-    # calculate the absorption cross section. Requires particle index or number
-    # density, which must be specified if using FormStructureModel
-    if np.any(np.abs(n_sample.imag) > 0.0) and rho is not None:
-        mu_abs = model.absorption_coefficient(wavelen)
-        cabs_total = mu_abs / rho
-    elif (isinstance(model, HardSphereMixture)
-          and np.all(np.abs(n_sample.imag) == 0.0)):
-        # The effective index of a mixture is calculated from the indices of
-        # all of its species, so it is real only if no species absorbs
-        cabs_total = 0
-    elif np.all(np.abs(n_sample.imag) == 0.0) and n_particle is not None:
-        if isinstance(model, HardSpheres):
-            x = sc.size_parameter(n_sample, model.sphere.radius_q)
-        else:
-            x = sc.size_parameter(n_sample, model.lengthscale)
-        m = sc.index.ratio(n_particle, n_sample)
-        cross_sections = mie.calc_cross_sections(m.to_numpy(), x.to_numpy())
-        k = sc.wavevector(n_sample)
-        cabs_total = cross_sections[2] / np.abs(k)**2
+    # calculate the absorption cross section per particle from the absorption
+    # coefficient of the model. Requires number density, which must be
+    # specified if using FormStructureModel
+    if rho is not None:
+        cabs_total = model.absorption_coefficient(wavelen) / rho
     else:
         warnings.warn("Absorption cross-section cannot be calculated for "
                       "model.")
