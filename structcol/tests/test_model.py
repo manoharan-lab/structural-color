@@ -1571,6 +1571,37 @@ def test_g_transport_length():
     xr.testing.assert_equal(refl1.g, refl2.g)
     xr.testing.assert_equal(refl1.lstar, refl2.lstar)
 
+
+@pytest.mark.xfail(strict=True)
+def test_reflection_thick_film_limit():
+    """Test that for an absorbing sample, the reflectance of a film much
+    thicker than the extinction length is the same as that of a semi-infinite
+    sample. In the single-scattering model (Magkiriadou et al., Phys. Rev. E
+    90, 062302 (2014), eq. 6, with the extinction cross section in place of the
+    scattering cross section in Beer's law), the reflectance of a film of
+    thickness l is (C_det/C_ext)(1 - exp(-rho C_ext l)), where C_det is the
+    cross section for scattering into the detector. For a thick film, the the
+    reflectance should approach C_det/C_ext, the limiting value for a
+    semi-infinite film.
+
+    """
+    wavelen = sc.Quantity(np.array([450., 550., 650.]), "nm")
+    sphere = sc.Sphere(sc.ConstantIndex(1.59 + 0.002j),
+                       sc.Quantity(140, "nm"))
+    model = sc.model.HardSpheres(sphere, 0.5, sc.index.water,
+                                 sc.index.vacuum)
+
+    # Because the extinction length 1/(rho C_ext) <~ 30 um, the transmission
+    # through a 1-cm film is tiny: at most exp(-300), which is negligible
+    # compared to 1 in double precision
+    refl_thick = sc.model.reflection(model, wavelen,
+                                     thickness=sc.Quantity("1.0 cm"))
+    refl_semi_infinite = sc.model.reflection(model, wavelen)
+
+    xr.testing.assert_allclose(refl_thick.reflectance,
+                               refl_semi_infinite.reflectance, rtol=1e-12)
+
+
 def test_reflection_throws_warnings_for_unspecified_parameters():
     # test that warnings are thrown when trying to calculate values for
     # transport and absorption length for FormStructureModel without specifying
