@@ -547,6 +547,63 @@ class TestEffectiveIndex():
                                    xr.concat(n_effective,
                                              dim=sc.Coord.WAVELEN))
 
+    @staticmethod
+    def _bruggeman_two_component(n1, n2, f1):
+        """Analytic Bruggeman effective index for two components, from the
+        root of the quadratic equation for eps_eff with nonnegative imaginary
+        part
+
+        """
+        eps1, eps2 = n1**2, n2**2
+        b = (3*f1 - 1)*eps1 + (2 - 3*f1)*eps2
+        eps_eff = (b + np.sqrt(b**2 + 8*eps1*eps2))/4
+        return np.sqrt(eps_eff)
+
+    def test_bruggeman_wavelength_dependent_absorption(self):
+        """Test that the imaginary part of the Bruggeman effective index is
+        preserved at wavelengths where a component absorbs, when the same
+        component does not absorb at other wavelengths (as for a dye).
+
+        """
+        wavelen = sc.Quantity(np.array([450., 600.]), "nm")
+        index_particle = sc.InterpolatedIndex(
+            sc.Quantity(np.array([400., 500., 550., 700.]), "nm"),
+            np.array([1.59 + 0.01j, 1.59 + 0.01j, 1.59, 1.59]))
+        sphere = sc.Sphere(index_particle, sc.Quantity(100, "nm"))
+        volume_fraction = 0.5
+        n_eff = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
+                                                sc.index.water)(wavelen)
+
+        expected = self._bruggeman_two_component(
+            index_particle(wavelen).to_numpy(),
+            sc.index.water(wavelen).to_numpy(), volume_fraction)
+
+        # rtol set by the tolerance of the numerical root finder
+        np.testing.assert_allclose(n_eff.to_numpy().squeeze(), expected,
+                                   rtol=1e-6)
+
+    def test_bruggeman_clipping_preserves_imaginary_part(self):
+        """Test that when the real part of the Bruggeman effective index is
+        clipped to 1, the imaginary part is unchanged.
+
+        """
+        wavelen = sc.Quantity(np.array([500.]), "nm")
+        # an absorbing component with Re(n) < 1 mixed with vacuum gives
+        # Re(n_eff) < 1
+        index_particle = sc.ConstantIndex(0.9 + 0.1j)
+        sphere = sc.Sphere(index_particle, sc.Quantity(100, "nm"))
+        volume_fraction = 0.5
+        n_eff = sc.EffectiveIndex.from_particle(sphere, volume_fraction,
+                                                sc.index.vacuum)(wavelen)
+
+        expected = self._bruggeman_two_component(0.9 + 0.1j, 1.0,
+                                                 volume_fraction)
+        assert expected.real < 1
+
+        # rtol set by the tolerance of the numerical root finder
+        np.testing.assert_allclose(n_eff.to_numpy().squeeze().imag,
+                                   expected.imag, rtol=1e-6)
+
     @pytest.mark.parametrize("maxwell_garnett", [True, False])
     def test_effective_index_vectorization_over_volfrac(self, maxwell_garnett):
         """Test that effective index calculations can be vectorized over both

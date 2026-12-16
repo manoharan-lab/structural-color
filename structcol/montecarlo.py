@@ -330,9 +330,6 @@ class Simulation:
 
         wavelen = wavelen.to_preferred()
         self.wavelen = wavelen
-        wavelen_da = xr.DataArray(np.atleast_1d(wavelen.magnitude),
-                                  dims=sc.Coord.WAVELEN)
-
         self.model = model
 
         n_sample = model.index_external(wavelen)
@@ -366,7 +363,7 @@ class Simulation:
 
         # calculate scattering and absorption coefficients in standard units
         self.mu_scat = (model.number_density.to_preferred().magnitude * cscat)
-        self.mu_abs = 4*np.pi * n_sample.imag / wavelen_da
+        self.mu_abs = model.absorption_coefficient(wavelen)
 
         # store leading dimensions (any dimensions to broadcast over, such as
         # wavelength or volume fraction).  These are determined by phase func
@@ -1444,9 +1441,11 @@ class Simulation:
 
         # calculate the step propagation factor. Note that step is in units of
         # sc.LENGTH_UNIT and k is in units of 1/sc.LENGTH_UNIT, so the product
-        # is the dimensionless accumulated phase k*distance.
+        # is the dimensionless accumulated phase k*distance. The phase is set
+        # by Re(k); absorption is accounted for separately, through the
+        # absorption coefficient (see sc.refraction())
         step_cumul = step.cumsum("event")
-        step_phase_factor = np.exp(1j*np.abs(k)*step_cumul)
+        step_phase_factor = np.exp(1j*k.real*step_cumul)
         # shift event coord so that step_phase_factor maps correctly onto field
         step_phase_factor.coords["event"] = range(1, self.nevents + 1)
 

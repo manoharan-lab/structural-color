@@ -382,28 +382,27 @@ class TestModel():
         differential_cross_section() method).
 
         In an absorbing matrix, the model integrates the far-field scattered
-        intensity at the particle surface, attenuated by exp(-2 Im(ka)) from
-        the center, and normalizes it to the incident power intercepted by the
-        particle. Because the incident beam is attenuated across the particle,
-        the intercepted power is 2F(u) times pi a^2 times the incident
-        intensity at the center, where u = 2 Im(ka) and
-            F(u) = [1 + (u - 1) exp(u)]/u^2
-        (Sudiarta and Chylek, J. Opt. Soc. Am. A 18(6): 1275-1278 (2001),
-        eq. 10). pymie calculates F(u) with _incident_power_factor(). In a
-        nonabsorbing matrix, u = 0, F = 1/2, and both factors are 1. pymie's
-        calc_cross_sections() calculates the integral of the far-field
-        intensity analytically, and the test applies the attenuation and
-        normalization factors to it, allowing the result to be compared to that
-        of structcol (which does the integral numerically to account for the
-        structure factor). When the structure factor is 1, the two calculations
-        should agree.
+        intensity, extrapolated back to the center of the particle without
+        attenuation, and normalizes it to the incident intensity at the center.
+        pymie's calc_cross_sections() calculates the same integral
+        analytically, allowing the result to be compared to that of structcol
+        (which does the integral numerically to account for the structure
+        factor). When the structure factor is 1, the two calculations should
+        agree.
 
         Note that we do not compare structcol's cross section to that
         calculated by the Sudiarta method, which is the scattered power
-        crossing the particle surface. The Sudiarta cross section is larger
-        because near the particle the scattered field is larger than its
-        far-field form, so the matrix absorbs more of the scattered power there
-        than the far-field attenuation accounts for.
+        crossing the particle surface, normalized by the incident power on the
+        illuminated hemisphere. That cross section describes the particle
+        alone. In the Monte Carlo simulation, the weight of a packet is
+        evaluated at the center of each scatterer, and the medium absorbs along
+        the entire path between centers, so the scattering, extinction, and
+        absorption cross sections must all be normalized by the incident
+        intensity at the center (see test_dilute_energy_balance in
+        test_montecarlo.py). The Sudiarta cross section is also larger than the
+        far-field cross section attenuated to the surface, because near the
+        particle the scattered field is larger than its far-field form, so the
+        matrix absorbs more of the scattered power there.
 
         """
         # scattering_cross_section() method is vectorized over wavelength
@@ -438,10 +437,7 @@ class TestModel():
         # Now calculate the cross section directly from Mie theory, using the
         # method in pymie.calc_cross_sections().
         k = 2*np.pi*n_matrix.to_numpy()/wavelen
-        ka = x[..., -1]
-        cscat_mie = (mie.calc_cross_sections(m, x)[0]/np.abs(k)**2
-                     * np.exp(-2*ka.imag)
-                     / (2*mie._incident_power_factor(2*ka.imag)))
+        cscat_mie = mie.calc_cross_sections(m, x)[0]/np.abs(k)**2
         cscat_mie = cscat_mie.to_preferred().magnitude
 
         # drop VOLFRAC dim, which is not in cscat_mie.  The quadrature error
@@ -735,9 +731,10 @@ class TestHardSphereMixture():
             refl[i] = sc.model.reflection(model, wavelength,
                                           thickness=thickness)
 
-        # the absorbing calculation includes the attenuation and
-        # Sudiarta-Chylek factors, which differ from 1 by about 1e-20, so the
-        # results should agree to within roundoff
+        # in the absorbing calculation, the size parameters are complex and
+        # reflection() calculates the absorption from the model's absorption
+        # coefficient, rather than setting it to zero. The imaginary parts are
+        # of order 1e-20, so the results should agree to within roundoff
         xr.testing.assert_allclose(refl[0], refl[1], rtol=1e-13, atol=0)
 
     @pytest.mark.parametrize("pdi", [0, 0.2])
@@ -1495,19 +1492,16 @@ def test_reflection_with_absorption_regression():
                                         volume_fraction=volume_fraction)
     refl = sc.model.reflection(model, wavelength)
 
-    # Outputs before refactoring structcol
-    refl_before = 0.020910087489548684 # A/V:0.020791487299024698
-    g_before = 0.6150771860765984 # A/V:0.61562921974002 # A/V:726274264.1349005
+    # Expected outputs
+    refl_before = 0.021033364134067985 # before using the real part of the index at interfaces: 0.021033587562881664; before absorption-medium changes: 0.020910087489548684; A/V:0.020791487299024698
+    g_before = 0.615077186076598 # before absorption-medium changes: 0.6150771860765984; A/V:0.61562921974002 # A/V:726274264.1349005
     #Before updating absorption in single scat:0.0044653875445681166
     #A/V:0.0044717814146885779 #A/V:0.006279358811781641
-    lstar_before = sc.Quantity(0.0037892294836040373, "mm")
+    lstar_before = sc.Quantity(0.003781692774854233, "mm") # before absorption-medium changes: 0.0037892294836040373
 
-    # rtols here are based on decimal precisions of assert_array_almost_equal
-    # tests in previous revision
-    assert_allclose(refl.reflectance, refl_before, rtol=1e-2)
+    assert_allclose(refl.reflectance, refl_before)
     assert_allclose(refl.g, g_before)
-    assert_allclose(refl.lstar, lstar_before.to_preferred(),
-                    rtol=1e-2)
+    assert_allclose(refl.lstar, lstar_before.to_preferred())
 
     # structure factor only
     py_structure = sc.structure.PercusYevick(volume_fraction)
@@ -1518,39 +1512,31 @@ def test_reflection_with_absorption_regression():
     refl3 = sc.model.reflection(model, wavelength,
                                                   thickness=thickness)
 
-    # Outputs before refactoring structcol. Changed a couple values after
-    # re-implementing absorption into model.reflection() (now uses n_sample.imag
-    # to calculate the absorption cross section, in the same way as montecarlo.py)
-    g3_before = -0.6356307606571816 #A/V:-27901.50120849103
-
+    # Expected outputs
+    g3_before = -0.6356308395615773 # before using the real part of the size parameter in ql(): -0.6356307606571486; before absorption-medium changes: -0.6356307606571816; A/V:-27901.50120849103
     # we don't compare the reflection or transport length to what we had
     # before, since without a form factor the scattering cross-section isn't
     # well defined (the magnitude depends on the convention we use to assign a
     # form factor when form_factor=None).  However, the asymmetry parameter
     # does not depend on the magnitude of the cross-section, so can be compared
     # to previous results.
-    rtol = 1e-11
-    assert_allclose(refl3.g, g3_before, rtol=rtol)
+    assert_allclose(refl3.g, g3_before)
 
     # both form and structure factors (HardSpheres model)
     model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
                                  index_medium)
     refl5 = sc.model.reflection(model, wavelength, thickness=thickness)
 
-    # Outputs before refactoring structcol
-    refl5_before = 0.11395667616828457 # A/V:0.11277597784758357
-    g5_before = -0.176272600668118 # A/V:-0.17376384100464944 #A/V:-209.15733480514967
+    # Expected outputs
+    refl5_before = 0.13887493656872282 # before using the real part of the size parameter in ql(): 0.13887492444012633; before using the real part of the index at interfaces: 0.1388769130001031; before removing the albedo factor cscat/cext from finite-thickness reflectance: 0.11395667616828457; A/V:0.11277597784758357
+    g5_before = -0.17627258679569505 # before using the real part of the size parameter in ql(): -0.17627260066715963; before absorption-medium changes: -0.176272600668118; A/V:-0.17376384100464944 #A/V:-209.15733480514967
     #Before updating absorption in single scat: A/V:0.013809880819376879
     #A/V:0.013405648948885825
-    lstar5_before = sc.Quantity(0.01163694691, "mm")
+    lstar5_before = sc.Quantity(0.011613804546144075, "mm") # before using the real part of the size parameter in ql(): 0.011613801233302722; before absorption-medium changes: 0.01163694691
 
-    # output values above for reflectances are off by almost 10%. rtols based
-    # on previous revision's (decimal) tolerances for
-    # assert_array_almost_equal()
-    assert_allclose(refl5.reflectance, refl5_before, rtol=1e-1)
+    assert_allclose(refl5.reflectance, refl5_before)
     assert_allclose(refl5.g, g5_before)
-    assert_allclose(refl5.lstar, lstar5_before.to_preferred(),
-                    rtol=1e-2)
+    assert_allclose(refl5.lstar, lstar5_before.to_preferred())
 
 
 def test_g_transport_length():
@@ -1573,6 +1559,36 @@ def test_g_transport_length():
 
     xr.testing.assert_equal(refl1.g, refl2.g)
     xr.testing.assert_equal(refl1.lstar, refl2.lstar)
+
+
+def test_reflection_thick_film_limit():
+    """Test that for an absorbing sample, the reflectance of a film much
+    thicker than the extinction length is the same as that of a semi-infinite
+    sample. In the single-scattering model (Magkiriadou et al., Phys. Rev. E
+    90, 062302 (2014), eq. 6, with the extinction cross section in place of the
+    scattering cross section in Beer's law), the reflectance of a film of
+    thickness l is (C_det/C_ext)(1 - exp(-rho C_ext l)), where C_det is the
+    cross section for scattering into the detector. For a thick film, the the
+    reflectance should approach C_det/C_ext, the limiting value for a
+    semi-infinite film.
+
+    """
+    wavelen = sc.Quantity(np.array([450., 550., 650.]), "nm")
+    sphere = sc.Sphere(sc.ConstantIndex(1.59 + 0.002j),
+                       sc.Quantity(140, "nm"))
+    model = sc.model.HardSpheres(sphere, 0.5, sc.index.water,
+                                 sc.index.vacuum)
+
+    # Because the extinction length 1/(rho C_ext) <~ 30 um, the transmission
+    # through a 1-cm film is tiny: at most exp(-300), which is negligible
+    # compared to 1 in double precision
+    refl_thick = sc.model.reflection(model, wavelen,
+                                     thickness=sc.Quantity("1.0 cm"))
+    refl_semi_infinite = sc.model.reflection(model, wavelen)
+
+    xr.testing.assert_allclose(refl_thick.reflectance,
+                               refl_semi_infinite.reflectance, rtol=1e-12)
+
 
 def test_reflection_throws_warnings_for_unspecified_parameters():
     # test that warnings are thrown when trying to calculate values for

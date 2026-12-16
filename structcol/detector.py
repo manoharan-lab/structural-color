@@ -718,8 +718,9 @@ def find_exits(n_sample, n_medium, thickness, z_low, boundary, trajectories):
         # Find all kz with magnitude large enough to exit.
         # todo-get particle in here?
         # we use .roll to shift zdir to the direction that got us to current z
-        no_tir = ((np.abs(zdir) > np.cos(np.arcsin(n_medium / n_sample)))
-                  .roll(event=1))
+        # (and we use the real parts of the indices, as in sc.refraction())
+        critical_angle = np.arcsin(np.real(n_medium) / np.real(n_sample))
+        no_tir = (np.abs(zdir) > np.cos(critical_angle)).roll(event=1)
 
         # Exit in positive direction (transmission) occurs
         # iff crossing odd boundary.

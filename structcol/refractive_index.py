@@ -898,20 +898,27 @@ def effective_index(index_list, volume_fractions, wavelen,
     n_bg_real = n_bg.reshape((num_wavelengths, num_vf, 2))[..., 0]
     n_bg_imag = n_bg.reshape((num_wavelengths, num_vf, 2))[..., 1]
 
-    if n_bg_imag.all() == 0:
+    # Numerical solution may lead to index less than 1 in certain vectorized
+    # calculations, which will lead to problems when calculating arcsin later.
+    # We correct by clipping the real part so that the imaginary part is
+    # preserved.
+    n_bg_real = np.clip(n_bg_real, 1.0, None)
+
+    # When no component absorbs, the root finder can return imaginary parts
+    # (positive or negative) of order roundoff. We set these to zero, so that
+    # the effective index is exactly real wherever the sample does not absorb.
+    absorbing = np.any((np.imag(index_arr) != 0) & (vf_arr > 0), axis=-1)
+    n_bg_imag = np.where(absorbing, n_bg_imag, 0)
+
+    if np.all(n_bg_imag == 0):
         n_bg = n_bg_real
-    elif n_bg_imag.any() < 0:
+    elif np.any(n_bg_imag < 0):
         raise ValueError('Cannot find positive imaginary root for the '
                          'effective index')
     else:
         n_bg = (n_bg_real + n_bg_imag*1j)
 
     n_bg = xr.DataArray(n_bg, coords=coords, attrs=attrs)
-
-    # Numerical solution may lead to index less than 1 in certain vectorized
-    # calculations, which will lead to problems when calculating arcsin later.
-    # We correct this case here:
-    n_bg = n_bg.clip(min=1.0)
 
     return n_bg
 

@@ -109,7 +109,7 @@ def _parse_input_coords(wavelen, thetas, phis=None):
 
 
 def refraction(angles, n_before, n_after):
-    '''
+    """
     Returns angles after refracting through an interface
 
     Parameters
@@ -121,10 +121,16 @@ def refraction(angles, n_before, n_after):
     n_after: float
         Refractive index of the medium light is going to
 
-    '''
-    # TODO: only real part of n_sample should be used
-    # for the calculation of angles of integration? Or abs(n_sample)?
-    snell = np.abs(n_before) / np.abs(n_after) * xr.DataArray(np.sin(angles))
+    Notes
+    -----
+    We use the real parts of the indices, based on the assumption that
+    absorption is weak (Im(n) << Re(n)). In this case, the transmitted wave is
+    nearly homogeneous, and its direction is that of Re(k). In the
+    single-scattering model and Monte Carlo simulations, absorption is
+    accounted for separately, through the absorption coefficient in the bulk.
+
+    """
+    snell = np.real(n_before) / np.real(n_after) * xr.DataArray(np.sin(angles))
     snell = xr.where(abs(snell) > 1, np.nan, snell) # this avoids a warning
     return np.arcsin(snell)
 
@@ -291,14 +297,23 @@ def ql(n_medium, lengthscale, angles):
     ndarray :
         `xr.DataArray` with dimensions wavelength, angle
 
+    Notes
+    -----
+    The structure factor depends on the phase differences between waves
+    scattered by different particles, which are set by Re(k). Im(k) attenuates
+    the waves, but we assume absorption is weak so that this attenuation does
+    not affect the structure factor. The criterion for weak absorption is that
+    Im(k) times the distance over which particle positions are correlated is
+    small.
+
     """
     # Use outer radius for multilayer particles (LAYER=-1)
     x = size_parameter(n_medium, lengthscale).isel({Coord.LAYER: -1},
                                                    drop=True)
 
-    # this should automatically broadcast since angles is a DataArray
-    # TODO: should it be x.real or x.abs?
-    ql = 4*np.abs(x)*np.sin(angles/2)
+    # See Notes for why we take the real part
+    # (ql should automatically broadcast since angles is a DataArray)
+    ql = 4*x.real*np.sin(angles/2)
 
     return ql
 

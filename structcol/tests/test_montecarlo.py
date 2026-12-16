@@ -32,6 +32,8 @@ import numpy as np
 import xarray as xr
 from numpy.testing import assert_equal, assert_almost_equal, assert_allclose
 import pytest
+from pymie import mie
+
 
 class TestSampling():
     """Tests of the discrete sampling algorithm that replaces numpy
@@ -323,6 +325,201 @@ class TestSimulation():
         with pytest.raises(NotImplementedError):
             mc.Simulation(mixture_model, self.wavelen, self.nevents,
                           self.ntrajectories, "film", fields=True)
+
+
+class TestAbsorption():
+    """Tests of the absorption coefficient used in the Monte Carlo simulation
+
+    """
+    wavelen = sc.Quantity(np.array([400., 550., 700.]), "nm")
+    wavelen_da = xr.DataArray(wavelen.to_preferred().magnitude,
+                              coords={sc.Coord.WAVELEN:
+                                      wavelen.to_preferred().magnitude})
+    nevents = 2
+    ntrajectories = 2
+
+    # homogeneous particle with significant absorption and core-shell with
+    # significant absorption in the core
+    homogeneous = sc.Sphere(sc.ConstantIndex(1.59 + 0.01j),
+                            sc.Quantity(150, "nm"))
+    core_shell = sc.Sphere([sc.ConstantIndex(1.59 + 0.05j),
+                            sc.ConstantIndex(1.45)],
+                           sc.Quantity([100, 150], "nm"))
+
+    @pytest.mark.parametrize("sphere", [homogeneous, core_shell])
+    def test_dilute_absorbing_spheres(self, sphere):
+        """Test that for a dilute suspension of absorbing spheres in a
+        nonabsorbing matrix, the absorption coefficient is the number density
+        times the absorption cross section of a sphere from Mie theory. The
+        spheres are large enough that the cross section differs from its
+        quasistatic (dipole) value by about 20-25%. The effective index, which
+        is calculated from a quasistatic effective-medium theory, does not
+        account for this difference.  So the absorption coefficient calculated
+        by structcol must rely on more than the effective-medium calculation.
+
+        """
+        volume_fraction = 1e-4
+        index_matrix = sc.index.water
+        model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
+                                     sc.index.vacuum)
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+
+        n_matrix = index_matrix(self.wavelen)
+        m = sc.index.ratio(sphere.n(self.wavelen), n_matrix)
+        x = sc.size_parameter(n_matrix, sphere.radius_q)
+        k = 2*np.pi*n_matrix/self.wavelen_da
+        cabs = mie.calc_cross_sections(m.to_numpy(), x.to_numpy())[2]/k**2
+        number_density = model.number_density.to_preferred().magnitude
+        mu_abs = sim.mu_abs.isel({sc.Coord.VOLFRAC: 0}, drop=True)
+
+        # rtol set by interactions between spheres, which change the absorption
+        # by a relative amount of order the volume fraction
+        xr.testing.assert_allclose(mu_abs, number_density*cabs,
+                                   rtol=10*volume_fraction)
+
+    @pytest.mark.parametrize("sphere, index_matrix",
+        [(sc.Sphere(sc.ConstantIndex(1.59 + 0.01j), sc.Quantity(1, "nm")),
+          sc.index.vacuum),
+         (sc.Sphere(sc.index.polystyrene, sc.Quantity(1, "nm")),
+          sc.ConstantIndex(1.33 + 0.01j))])
+    def test_small_spheres(self, sphere, index_matrix):
+        """Test that for homogeneous spheres much smaller than the wavelength,
+        the absorption coefficient is determined by the imaginary part of the
+        effective index at any volume fraction, as in a homogeneous absorbing
+        medium. For particles that respond like dipoles, the effective-medium
+        theory accounts for the absorption, including the effects of
+        interactions between particles at high volume fraction, so the
+        absorption coefficient should follow from the effective index alone.
+
+        Layered spheres are not tested because currently the effective index
+        treats each layer as a separate component, which does not give the
+        dipole response of a layered sphere.
+
+        """
+        volume_fraction = np.array([0.1, 0.3, 0.55])
+        model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
+                                     sc.index.vacuum)
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+
+        n_eff = model.index_external(self.wavelen)
+        mu_abs = 4*np.pi*n_eff.imag/self.wavelen_da
+
+        # finite-size corrections to the absorption are of relative order
+        # (ka)^2, which is about 4e-4 for a 1-nm sphere at 400 nm
+        xr.testing.assert_allclose(sim.mu_abs, mu_abs, rtol=1e-3)
+
+    def test_dilute_absorbing_mixture(self):
+        """Test that for a dilute mixture of two species of absorbing spheres
+        in a nonabsorbing matrix, the absorption coefficient is the sum of the
+        number density of each species times its absorption cross section from
+        Mie theory.  In the dilute limit, each species should absorb
+        independently.
+
+        """
+        spheres = [sc.Sphere(sc.ConstantIndex(1.59 + 0.01j),
+                             sc.Quantity(radius, "nm"))
+                   for radius in [100, 200]]
+        number_fractions = np.array([0.7, 0.3])
+        dist = sc.SphereDistribution(spheres, number_fractions, [0, 0])
+        volume_fraction = 1e-4
+        index_matrix = sc.index.water
+        model = sc.model.HardSphereMixture(dist, volume_fraction,
+                                           index_matrix, sc.index.vacuum)
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+
+        n_matrix = index_matrix(self.wavelen)
+        k = 2*np.pi*n_matrix/self.wavelen_da
+        cabs = sum(fraction
+                   * mie.calc_cross_sections(
+                       sc.index.ratio(sphere.n(self.wavelen),
+                                      n_matrix).to_numpy(),
+                       sc.size_parameter(n_matrix,
+                                         sphere.radius_q).to_numpy())[2]
+                   for sphere, fraction in zip(spheres, number_fractions))
+        cabs = cabs/k**2
+        number_density = model.number_density.to_preferred().magnitude
+        mu_abs = sim.mu_abs.isel({sc.Coord.VOLFRAC: 0}, drop=True)
+
+        # rtol set by interactions between spheres, which change the absorption
+        # by a relative amount of order the volume fraction
+        xr.testing.assert_allclose(mu_abs, number_density*cabs,
+                                   rtol=10*volume_fraction)
+
+    def test_dilute_energy_balance(self):
+        """Test that for a dilute suspension of absorbing spheres in an
+        absorbing matrix, the power that each sphere removes from the incident
+        beam is accounted for by scattering and absorption in the simulation:
+        (mu_scat + mu_abs - 2 Im(k_matrix))/N, where N is the number density,
+        should equal the extinction cross section of a sphere in the matrix
+        [Bohren and Gilra]. This requires that the scattering and absorption
+        cross sections be normalized, like the extinction cross section, by
+        the incident intensity at the center of the sphere, where the
+        simulation evaluates the weight of the packet.
+
+        """
+        volume_fraction = 1e-4
+        index_matrix = sc.ConstantIndex(1.33 + 0.01j)
+        sphere = self.homogeneous
+        model = sc.model.HardSpheres(sphere, volume_fraction, index_matrix,
+                                     sc.index.vacuum)
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+
+        n_matrix = index_matrix(self.wavelen)
+        m = sc.index.ratio(sphere.n(self.wavelen), n_matrix)
+        x = sc.size_parameter(n_matrix, sphere.radius_q)
+        k = 2*np.pi*n_matrix/self.wavelen_da
+        cext = (mie.calc_cross_sections(m.to_numpy(), x.to_numpy())[1]
+                / np.abs(k)**2)
+        number_density = model.number_density.to_preferred().magnitude
+        mu_ext = (sim.mu_scat + sim.mu_abs).isel({sc.Coord.VOLFRAC: 0},
+                                                 drop=True)
+        cext_sim = (mu_ext - 2*k.imag)/number_density
+
+        # rtol set by interactions between spheres, which change the
+        # extinction by a relative amount of order the volume fraction
+        xr.testing.assert_allclose(cext_sim, cext, rtol=10*volume_fraction)
+
+    def test_particle_requires_effective_index(self):
+        """Test that the absorption coefficient of a model with an absorbing
+        particle cannot be calculated if the external index is not an
+        effective index, since the correction to the absorption assumes that
+        it is.
+
+        """
+        sphere = self.homogeneous
+        model = sc.model.FormStructureModel(sphere.form_factor, None,
+                                            sphere.radius_q,
+                                            sc.ConstantIndex(1.33),
+                                            sc.index.vacuum, particle=sphere,
+                                            volume_fraction=0.1)
+        with pytest.raises(ValueError):
+            model.absorption_coefficient(self.wavelen)
+
+    @pytest.mark.parametrize("model",
+        [sc.model.HardSpheres(sc.Sphere(sc.index.polystyrene,
+                                        sc.Quantity(150, "nm")),
+                              np.array([0.1, 0.55]), sc.index.water,
+                              sc.index.vacuum),
+         sc.model.HardSphereMixture(
+             sc.SphereDistribution([sc.Sphere(sc.index.polystyrene,
+                                              sc.Quantity(radius, "nm"))
+                                    for radius in [100, 150]],
+                                   [0.5, 0.5], [0.05, 0]),
+             0.5, sc.index.water, sc.index.vacuum)])
+    def test_nonabsorbing(self, model):
+        """Test that the absorption coefficient is exactly zero when no
+        component absorbs. Roundoff can make the Mie absorption cross section
+        of a nonabsorbing sphere slightly negative, and a negative absorption
+        coefficient makes the weights in the simulation grow without bound.
+
+        """
+        sim = mc.Simulation(model, self.wavelen, self.nevents,
+                            self.ntrajectories, "film")
+        assert np.all(sim.mu_abs == 0)
 
 
 class TestVectorization():
