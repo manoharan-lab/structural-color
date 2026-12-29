@@ -26,9 +26,7 @@ related to it's field properties: polarization and phase.
 
 """
 import structcol as sc
-from pymie import mie
 from . import select_events
-from . import LIGHT_SPEED_VACUUM
 import numpy as np
 import xarray as xr
 import warnings
@@ -234,77 +232,3 @@ def calc_refl_co_cross_fields(sim, refl_indices, refl_per_traj,
     refl["intensity"] = refl_intensity
 
     return refl
-
-# this function is not used (likely deprecated since the introduction of the
-# fields model)
-def calc_traj_time(step, exit_indices, radius,
-                   n_particle, n_sample, wavelength,
-                   min_angle=0.01,
-                   num_angles=200):
-    '''
-    Calculates the amount of time each trajectory spends scattering in the
-    sample before exit
-
-    TODO: make this work for polydisperse, core-shell, and bispecies
-
-    parameters:
-    ----------
-    step: 2d array (structcol.Quantity [length])
-        Step sizes between scattering events in each of the trajectories.
-    exit_indices: 1d array (length: ntrajectories)
-        event number at exit for each trajectory. Input refl_indices if you
-        want to only consider reflectance and trans_indices if you want to only
-        consider transmittance. Input refl_indices + trans_indices if you
-        want to consider both
-    radius: float (structcol.Quantity [length])
-        Radius of particle.
-    n_particle: float
-        Index of refraction of particle.
-    n_sample: float
-        Index of refraction of sample.
-    wavelength: float (structcol.Quantity [length])
-        Wavelength.
-    min_angle: float (in radians)
-        minimum angle to integrate over for total cross section
-    num_angles: float
-        number of angles to integrate over for total cross section
-
-    returns:
-    -------
-    traj_time: 1d array (structcol.Quantity [time], length ntraj)
-        time each trajectory spends scattering inside the sample before exit
-    travel_time: 1d array (structcol.Quantity [time], length ntraj)
-        time each trajectory spends travelling inside the sample before exit
-    dwell_time: float (structcol.Quantity [time])
-        time duration of scattering inside a particle
-    '''
-
-    # calculate the path length
-    ntraj = len(exit_indices)
-    path_length_traj = sc.Quantity(np.zeros(ntraj), sc.LENGTH_UNIT)
-
-    for i in range(0, ntraj):
-        path_length_traj[i] = np.sum(step[:exit_indices[i], i])
-    stuck_traj_ind = np.where(path_length_traj.magnitude == 0)[0]
-
-    # calculate the time passed based on distance travelled
-    velocity = LIGHT_SPEED_VACUUM / np.real(n_sample.magnitude)
-    travel_time = path_length_traj / velocity
-
-    # calculate the dwell time in a scatterer
-    dwell_time = mie.calc_dwell_time(radius, n_sample, n_particle, wavelength,
-                                     min_angle=min_angle,
-                                     num_angles=num_angles)
-
-    # add the dwell times and travel times
-    traj_time = travel_time + dwell_time
-
-    # set traj_time = 0 for stuck trajectories
-    traj_time[stuck_traj_ind] = sc.Quantity(0.0, 'fs')
-
-    # change units to femtoseconds and discard imaginary part
-    traj_time = traj_time.to('fs')
-    traj_time = np.real(traj_time.magnitude)
-    traj_time = sc.Quantity(traj_time, 'fs')
-
-    return traj_time, travel_time, dwell_time

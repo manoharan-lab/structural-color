@@ -59,9 +59,6 @@ from . import structure, model
 # make sure attributes are preserved during arithmetic operations
 xr.set_options(keep_attrs=True)
 
-# Global variable speed of light
-# get this from Pint in a somewhat indirect way:
-LIGHT_SPEED_VACUUM = Quantity(1.0, 'speed_of_light').to('m/s')
 
 def _parse_input_coords(wavelen, thetas, phis=None):
     """Generate DataArray coordinates to be used as inputs to

@@ -1315,7 +1315,7 @@ def test_transport_length_dilute():
     n_sample = index_sample(wavelength)
     n_particle = sphere.n(wavelength)
     m = sc.index.ratio(n_particle, n_sample).to_numpy()
-    x = mie.size_parameter(wavelength, n_sample.to_numpy(), radius)
+    x = pymie.size_parameter(wavelength, n_sample.to_numpy(), radius)
     g = mie.calc_g(m,x)
 
     number_density = sphere.number_density(volume_fraction)
